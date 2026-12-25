@@ -5,13 +5,16 @@ import '../../models/episode.dart';
 import '../../models/media_item.dart';
 import '../../models/streaming_source.dart';
 import '../../providers/library_provider.dart';
+import '../../providers/media_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../../services/anilist_service.dart';
 import '../../services/drama_service.dart';
+import '../../services/storage_service.dart';
 import '../../services/tmdb_service.dart';
+import '../app_navigation.dart';
 import '../theme.dart';
+import '../widgets/media_card.dart';
 import '../widgets/media_row.dart';
-import 'player_screen.dart';
 
 class DetailsScreen extends StatefulWidget {
   final MediaItem item;
@@ -28,24 +31,55 @@ class _DetailsScreenState extends State<DetailsScreen> {
   Map<int, List<Episode>> _cachedSeasons = {};
   List<MediaItem> _similar = [];
   int _selectedSeason = 1;
+  int? _savedSeason;
   int _totalSeasons = 1;
   bool _isLoadingDetails = false;
   bool _isLoadingEpisodes = false;
   bool _isSynopsisExpanded = false;
-  late StreamingSource _selectedSource;
 
   @override
   void initState() {
     super.initState();
     _item = widget.item;
 
-    final defaultSourceId = context.read<SettingsProvider>().defaultSource;
-    _selectedSource = StreamingSource.allSources.firstWhere(
-      (s) => s.id == defaultSourceId,
-      orElse: () => StreamingSource.allSources.first,
-    );
+    _savedSeason = context.read<LibraryProvider>().historyFor(_item)?['season'] as int?;
+    _selectedSeason = _savedSeason ?? 1;
 
-    _loadDetails();
+    _loadDetails().whenComplete(_loadSimilar);
+  }
+
+  Future<void> _loadSimilar() async {
+    if (!mounted) return;
+    final similar = await context.read<MediaProvider>().getSimilar(_item);
+    if (mounted) setState(() => _similar = similar);
+  }
+
+  /// The season to open on: the one last watched, else [fallback], else the first.
+  int _pickSeason(Map<int, List<Episode>> seasons, {int fallback = 1}) {
+    for (final season in [_savedSeason, fallback, 1]) {
+      if (season != null && seasons.containsKey(season)) return season;
+    }
+    return seasons.keys.first;
+  }
+
+  void _showResolved(({MediaItem details, Map<int, List<Episode>> seasons}) resolved) {
+    final seasons = resolved.seasons;
+    setState(() {
+      _item = resolved.details;
+      _cachedSeasons = seasons;
+      if (_item.isMovie) return;
+      if (seasons.isEmpty) {
+        _totalSeasons = _item.numberOfSeasons ?? 1;
+        _episodes = List.generate(
+          _item.numberOfEpisodes ?? 16,
+          (i) => Episode.forAnime(i + 1, seasonNum: _selectedSeason),
+        );
+        return;
+      }
+      _totalSeasons = seasons.keys.reduce((a, b) => a > b ? a : b);
+      _selectedSeason = _pickSeason(seasons);
+      _episodes = seasons[_selectedSeason]!;
+    });
   }
 
   Future<void> _loadDetails() async {
@@ -86,9 +120,8 @@ class _DetailsScreenState extends State<DetailsScreen> {
           final resolved = await dramaService.getDetailsAndSeasons(_item);
           if (mounted && resolved != null && resolved.seasons.isNotEmpty) {
             final seasons = resolved.seasons;
-            final targetEps = seasons[mappedSeason] ??
-                seasons[1] ??
-                seasons.values.first;
+            final season = _pickSeason(seasons, fallback: mappedSeason);
+            final targetEps = seasons[season]!;
             // Use Cinemeta seasons unless AniList has a much larger continuous episode count (e.g. One Piece)
             if (seasons.length > 1 || targetEps.length >= totalEps) {
               setState(() {
@@ -99,7 +132,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
                 );
                 _cachedSeasons = seasons;
                 _totalSeasons = seasons.keys.reduce((a, b) => a > b ? a : b);
-                _selectedSeason = seasons.containsKey(mappedSeason) ? mappedSeason : 1;
+                _selectedSeason = season;
                 _episodes = targetEps;
               });
             }
@@ -108,76 +141,41 @@ class _DetailsScreenState extends State<DetailsScreen> {
         return;
       }
 
+      if (_item.source == 'anilist') {
+        // An anime film. Look up its exact ids, since many share a name with a series.
+        final mapping = await context
+            .read<AnilistService>()
+            .resolveAnimeMapping(_item.id, allowRelated: false);
+        if (!mounted) return;
+        _item = _item.copyWith(tmdbId: mapping?.tmdbId, imdbId: mapping?.imdbId);
+      }
+
       if (_item.mediaType == MediaType.drama || _item.source != 'tmdb') {
         final resolved = await dramaService.getDetailsAndSeasons(_item);
         if (mounted && resolved != null) {
-          final seasons = resolved.seasons;
-          final firstSeasonEps = seasons[1] ??
-              (seasons.isNotEmpty ? seasons.values.first : <Episode>[]);
-          setState(() {
-            _item = resolved.details;
-            _cachedSeasons = seasons;
-            _totalSeasons = seasons.isNotEmpty
-                ? seasons.keys.reduce((a, b) => a > b ? a : b)
-                : (_item.numberOfSeasons ?? 1);
-            _episodes = firstSeasonEps.isNotEmpty
-                ? firstSeasonEps
-                : (_item.mediaType == MediaType.movie
-                    ? []
-                    : List.generate(
-                        _item.numberOfEpisodes ?? 16,
-                        (i) => Episode.forAnime(i + 1),
-                      ));
-          });
+          _showResolved(resolved);
           return;
         }
       }
 
       if (_item.mediaType == MediaType.movie) {
         final details = await tmdb.getMovieDetails(_item.effectiveTmdbId);
-        final similar = await tmdb.getSimilar(MediaType.movie, _item.effectiveTmdbId);
-        if (mounted) {
-          setState(() {
-            _item = details;
-            _similar = similar;
-          });
-        }
+        if (mounted) setState(() => _item = details);
       } else {
         final details = await tmdb.getTvDetails(_item.effectiveTmdbId);
-        final similar = await tmdb.getSimilar(MediaType.tv, _item.effectiveTmdbId);
         if (mounted) {
           setState(() {
             _item = details.copyWith(mediaType: _item.mediaType);
-            _similar = similar;
             _totalSeasons = details.numberOfSeasons ?? 1;
           });
-          _loadSeasonEpisodes(1);
+          _loadSeasonEpisodes((_savedSeason ?? 1).clamp(1, _totalSeasons));
         }
       }
     } catch (_) {
       // Fallback to DramaService/Cinemeta when TMDB fails
       try {
         final resolved = await dramaService.getDetailsAndSeasons(_item);
-        if (mounted && resolved != null) {
-          final seasons = resolved.seasons;
-          final firstSeasonEps = seasons[1] ??
-              (seasons.isNotEmpty ? seasons.values.first : <Episode>[]);
-          setState(() {
-            _item = resolved.details;
-            _cachedSeasons = seasons;
-            _totalSeasons = seasons.isNotEmpty
-                ? seasons.keys.reduce((a, b) => a > b ? a : b)
-                : (_item.numberOfSeasons ?? 1);
-            if (_item.mediaType != MediaType.movie) {
-              _episodes = firstSeasonEps.isNotEmpty
-                  ? firstSeasonEps
-                  : List.generate(
-                      _item.numberOfEpisodes ?? 16,
-                      (i) => Episode.forAnime(i + 1),
-                    );
-            }
-          });
-        }
+        if (mounted && resolved != null) _showResolved(resolved);
       } catch (_) {}
     } finally {
       if (mounted) setState(() => _isLoadingDetails = false);
@@ -214,18 +212,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
     }
   }
 
-  void _playMedia({Episode? episode}) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => PlayerScreen(
-          item: _item,
-          episode: episode,
-          source: _selectedSource,
-        ),
-      ),
-    );
-  }
+  void _playMedia({Episode? episode}) => openPlayer(context, _item, episode: episode);
 
   @override
   Widget build(BuildContext context) {
@@ -233,12 +220,17 @@ class _DetailsScreenState extends State<DetailsScreen> {
     final isWatchlist = library.isInWatchlist(_item);
     final badgeColor = AppTheme.colorForMediaType(_item.mediaType.name);
 
-    final historyEntry = library.history.cast<Map<String, dynamic>?>().firstWhere(
-          (e) => e != null && e['id'].toString() == _item.id,
-          orElse: () => null,
-        );
+    final settings = context.watch<SettingsProvider>();
+    final selectedSource = StreamingSource.byId(settings.defaultSource);
+    final isWide = isWideLayout(context);
+
+    final historyEntry = library.historyFor(_item);
     final savedSeason = historyEntry?['season'] as int?;
     final savedEpisode = historyEntry?['episode'] as int?;
+
+    // Center a readable column on large screens.
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final gutter = screenWidth > 1132 ? (screenWidth - 1100) / 2 : 16.0;
 
     return Scaffold(
       backgroundColor: AppTheme.background,
@@ -246,7 +238,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
         slivers: [
           // Collapsible Backdrop App Bar with Poster Overlay
           SliverAppBar(
-            expandedHeight: 310,
+            expandedHeight: isWide ? 420 : 310,
             pinned: true,
             backgroundColor: AppTheme.surface,
             flexibleSpace: FlexibleSpaceBar(
@@ -257,7 +249,8 @@ class _DetailsScreenState extends State<DetailsScreen> {
                     CachedNetworkImage(
                       imageUrl: _item.backdropUrl!,
                       fit: BoxFit.cover,
-                      memCacheWidth: 960,
+                      memCacheWidth: isWide ? 1600 : 960,
+                      alignment: const Alignment(0, -0.4),
                       errorWidget: (_, _, _) => Container(color: AppTheme.surface),
                     )
                   else
@@ -280,16 +273,16 @@ class _DetailsScreenState extends State<DetailsScreen> {
                   ),
                   // Poster + Quick Info Overlay at bottom of hero
                   Positioned(
-                    left: 16,
-                    right: 16,
+                    left: gutter,
+                    right: gutter,
                     bottom: 12,
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
                         if (_item.posterUrl != null)
                           Container(
-                            width: 92,
-                            height: 136,
+                            width: isWide ? 150 : 92,
+                            height: isWide ? 222 : 136,
                             margin: const EdgeInsets.only(right: 14),
                             decoration: BoxDecoration(
                               borderRadius: BorderRadius.circular(10),
@@ -307,7 +300,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
                               child: CachedNetworkImage(
                                 imageUrl: _item.posterUrl!,
                                 fit: BoxFit.cover,
-                                memCacheWidth: 260,
+                                memCacheWidth: 400,
                                 errorWidget: (_, _, _) => Container(color: AppTheme.surfaceLight),
                               ),
                             ),
@@ -338,8 +331,8 @@ class _DetailsScreenState extends State<DetailsScreen> {
                                 _item.title,
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 22,
+                                style: TextStyle(
+                                  fontSize: isWide ? 34 : 22,
                                   fontWeight: FontWeight.w900,
                                   color: AppTheme.textPrimary,
                                   height: 1.15,
@@ -402,7 +395,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
                   isWatchlist ? Icons.bookmark_rounded : Icons.bookmark_border_rounded,
                   color: isWatchlist ? AppTheme.primary : Colors.white,
                 ),
-                onPressed: () => library.toggleWatchlist(_item),
+                onPressed: () => toggleWatchlistWithNotice(context, _item),
               ),
             ],
           ),
@@ -410,7 +403,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
           // Metadata & Controls Body
           SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16.0),
+              padding: EdgeInsets.symmetric(horizontal: gutter),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -489,8 +482,8 @@ class _DetailsScreenState extends State<DetailsScreen> {
                       const SizedBox(width: 10),
                       PopupMenuButton<StreamingSource>(
                         tooltip: 'Select Server',
-                        initialValue: _selectedSource,
-                        onSelected: (s) => setState(() => _selectedSource = s),
+                        initialValue: selectedSource,
+                        onSelected: (s) => settings.setDefaultSource(s.id),
                         itemBuilder: (_) => StreamingSource.allSources
                             .where((s) => !s.isAnimeOnly || _item.mediaType == MediaType.anime)
                             .map((source) => PopupMenuItem(
@@ -523,7 +516,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
                               const Icon(Icons.dns_rounded, size: 16, color: Colors.white70),
                               const SizedBox(width: 6),
                               Text(
-                                _selectedSource.name.split(' ').first,
+                                selectedSource.name.split(' ').first,
                                 style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
                               ),
                               const Icon(Icons.arrow_drop_down, size: 18),
@@ -623,27 +616,22 @@ class _DetailsScreenState extends State<DetailsScreen> {
                             final isSelected = _selectedSeason == sNum;
                             return Padding(
                               padding: const EdgeInsets.only(right: 8),
-                              child: GestureDetector(
-                                onTap: () => _loadSeasonEpisodes(sNum),
-                                child: AnimatedContainer(
-                                  duration: const Duration(milliseconds: 180),
-                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                                  decoration: BoxDecoration(
-                                    color: isSelected ? AppTheme.primary : AppTheme.surfaceLight,
-                                    borderRadius: BorderRadius.circular(18),
-                                    border: Border.all(
-                                      color: isSelected ? AppTheme.primary : Colors.white10,
-                                    ),
-                                  ),
-                                  child: Text(
-                                    'Season $sNum',
-                                    style: TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                                      color: isSelected ? Colors.white : AppTheme.textSecondary,
-                                    ),
-                                  ),
+                              child: ChoiceChip(
+                                selected: isSelected,
+                                showCheckmark: false,
+                                label: Text('Season $sNum'),
+                                labelStyle: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                                  color: isSelected ? Colors.white : AppTheme.textSecondary,
                                 ),
+                                backgroundColor: AppTheme.surfaceLight,
+                                selectedColor: AppTheme.primary,
+                                side: BorderSide(
+                                  color: isSelected ? AppTheme.primary : Colors.white10,
+                                ),
+                                shape: const StadiumBorder(),
+                                onSelected: (_) => _loadSeasonEpisodes(sNum),
                               ),
                             );
                           }),
@@ -673,13 +661,20 @@ class _DetailsScreenState extends State<DetailsScreen> {
           // Lazy Virtualized Episode List (prevents lag on 100-1,100+ episode shows)
           if (_item.mediaType != MediaType.movie && !_isLoadingEpisodes && _episodes.isNotEmpty)
             SliverPadding(
-              padding: const EdgeInsets.symmetric(horizontal: 16.0),
+              padding: EdgeInsets.symmetric(horizontal: gutter),
               sliver: SliverList.builder(
                 itemCount: _episodes.length,
                 itemBuilder: (context, index) {
                   final ep = _episodes[index];
                   final isLastWatched =
                       savedSeason == ep.seasonNumber && savedEpisode == ep.episodeNumber;
+                  final watched = historyEntry == null
+                      ? null
+                      : StorageService.positionIn(
+                          historyEntry,
+                          ep.seasonNumber,
+                          ep.episodeNumber,
+                        );
                   return RepaintBoundary(
                     child: Card(
                       margin: const EdgeInsets.only(bottom: 10),
@@ -759,20 +754,37 @@ class _DetailsScreenState extends State<DetailsScreen> {
                               ),
                           ],
                         ),
-                        subtitle: ep.overview.isNotEmpty
-                            ? Padding(
+                        subtitle: ep.overview.isEmpty && watched == null
+                            ? null
+                            : Padding(
                                 padding: const EdgeInsets.only(top: 3),
-                                child: Text(
-                                  ep.overview,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    color: AppTheme.textSecondary,
-                                  ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    if (ep.overview.isNotEmpty)
+                                      Text(
+                                        ep.overview,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          color: AppTheme.textSecondary,
+                                        ),
+                                      ),
+                                    if (watched != null)
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 6),
+                                        child: LinearProgressIndicator(
+                                          value: (watched.position / watched.duration)
+                                              .clamp(0.0, 1.0),
+                                          minHeight: 3,
+                                          color: AppTheme.primary,
+                                          backgroundColor: Colors.white12,
+                                        ),
+                                      ),
+                                  ],
                                 ),
-                              )
-                            : null,
+                              ),
                         trailing: const Icon(
                           Icons.play_circle_fill_rounded,
                           color: AppTheme.primary,
@@ -788,7 +800,8 @@ class _DetailsScreenState extends State<DetailsScreen> {
           // Similar Media Footer
           SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16.0),
+              // MediaRow brings its own 16px inset.
+              padding: EdgeInsets.symmetric(horizontal: gutter - 16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [

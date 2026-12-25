@@ -15,6 +15,7 @@ class AnilistService {
       genres
       averageScore
       episodes
+      duration
       nextAiringEpisode { episode }
       startDate { year }
 ''';
@@ -52,8 +53,23 @@ $_mediaFields
   static const String _searchQuery = '''
 query (\$search: String, \$page: Int, \$perPage: Int) {
   Page(page: \$page, perPage: \$perPage) {
-    media(search: \$search, type: ANIME, sort: SEARCH_MATCH, isAdult: false) {
+    media(search: \$search, type: ANIME, sort: SEARCH_MATCH, isAdult: false, format_not_in: [MUSIC]) {
 $_mediaFields
+    }
+  }
+}
+''';
+
+  static const String _recommendationsQuery = '''
+query (\$id: Int) {
+  Media(id: \$id, type: ANIME) {
+    recommendations(sort: RATING_DESC, perPage: 20) {
+      nodes {
+        mediaRecommendation {
+          type
+$_mediaFields
+        }
+      }
     }
   }
 }
@@ -111,7 +127,10 @@ $_mediaFields
     if (response.statusCode >= 200 && response.statusCode < 300) {
       final json = jsonDecode(response.body);
       final mediaList = json['data']?['Page']?['media'] as List? ?? [];
-      return mediaList.map((m) => MediaItem.fromAnilistJson(m)).toList();
+      return mediaList
+          .where((m) => (m['duration'] as int? ?? 24) > 1) // Skip TV commercials
+          .map((m) => MediaItem.fromAnilistJson(m))
+          .toList();
     }
     return [];
   }
@@ -136,12 +155,41 @@ $_mediaFields
     return null;
   }
 
+  /// Titles other AniList users recommend alongside this one.
+  Future<List<MediaItem>> getRecommendations(String id) async {
+    final idInt = int.tryParse(id);
+    if (idInt == null) return [];
+    final response = await http
+        .post(
+          Uri.parse(_endpoint),
+          headers: {'Content-Type': 'application/json', 'Accept': 'application/json'},
+          body: jsonEncode({
+            'query': _recommendationsQuery,
+            'variables': {'id': idInt},
+          }),
+        )
+        .timeout(const Duration(seconds: 6));
+    if (response.statusCode < 200 || response.statusCode >= 300) return [];
+    final json = jsonDecode(response.body);
+    final nodes = json['data']?['Media']?['recommendations']?['nodes'] as List? ?? [];
+    return nodes
+        .map((n) => n['mediaRecommendation'])
+        .whereType<Map<String, dynamic>>()
+        .where((m) => m['type'] == 'ANIME')
+        .map(MediaItem.fromAnilistJson)
+        .toList();
+  }
+
   static final Map<String, ({String? tmdbId, String? imdbId, int season})> _mappingCache = {};
 
   /// Resolves an AniList ID to its TMDB ID, IMDb ID, and mapped TMDB season number.
+  ///
+  /// [allowRelated] falls back to a related entry's ids. Leave it off for films, whose
+  /// relations are usually a TV series and so would open the wrong title.
   Future<({String? tmdbId, String? imdbId, int season})?> resolveAnimeMapping(
-    String anilistId,
-  ) async {
+    String anilistId, {
+    bool allowRelated = true,
+  }) async {
     if (_mappingCache.containsKey(anilistId)) {
       return _mappingCache[anilistId];
     }
@@ -168,6 +216,8 @@ $_mediaFields
           return result;
         }
       }
+
+      if (!allowRelated) return null;
 
       // Fallback: check related anime (e.g. prequel or parent franchise entry)
       final idInt = int.tryParse(anilistId);
@@ -227,8 +277,8 @@ query (\$id: Int) {
     return null;
   }
 
-  Future<String?> resolveTmdbId(String anilistId) async {
-    final mapping = await resolveAnimeMapping(anilistId);
+  Future<String?> resolveTmdbId(String anilistId, {bool allowRelated = true}) async {
+    final mapping = await resolveAnimeMapping(anilistId, allowRelated: allowRelated);
     return mapping?.tmdbId ?? mapping?.imdbId;
   }
 }

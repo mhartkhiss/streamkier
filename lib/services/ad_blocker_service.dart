@@ -183,7 +183,16 @@ class AdBlockerService {
       function skipYouTubeAds() {
         try {
           const player = document.querySelector('.html5-video-player.ad-showing, .html5-video-player.ad-interrupting');
-          if (!player) return;
+          if (!player) {
+            // Undo the ad fast-forward, or the video itself starts muted at 16x.
+            if (window.__streamkierAdVideo) {
+              const adVideo = window.__streamkierAdVideo;
+              window.__streamkierAdVideo = null;
+              adVideo.video.muted = adVideo.muted;
+              adVideo.video.playbackRate = adVideo.rate;
+            }
+            return;
+          }
 
           const skipBtn = player.querySelector(
             '.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, .videoAdUiSkipButton, button.ytp-ad-overlay-close-button'
@@ -194,6 +203,11 @@ class AdBlockerService {
 
           const video = player.querySelector('video');
           if (video) {
+            if (!window.__streamkierAdVideo) {
+              window.__streamkierAdVideo = {
+                video: video, muted: video.muted, rate: video.playbackRate
+              };
+            }
             video.muted = true;
             if (isFinite(video.duration) && video.duration > 0 && video.currentTime < video.duration - 0.1) {
               video.currentTime = video.duration;

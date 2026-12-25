@@ -1,13 +1,20 @@
+import 'dart:math' as math;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../models/media_item.dart';
 import '../../providers/library_provider.dart';
 import '../../providers/media_provider.dart';
+import '../app_navigation.dart';
 import '../theme.dart';
+import '../widgets/continue_card.dart';
 import '../widgets/media_card.dart';
 import '../widgets/media_row.dart';
-import 'details_screen.dart';
+
+/// Leaves room for the first row of posters below the hero on short windows.
+double heroHeight(BuildContext context) => isWideLayout(context)
+    ? (MediaQuery.sizeOf(context).height * 0.56).clamp(340.0, 520.0)
+    : 390;
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -32,9 +39,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final library = context.watch<LibraryProvider>();
 
     if (media.isLoading && media.trending.isEmpty) {
-      return const Center(
-        child: CircularProgressIndicator(color: AppTheme.primary),
-      );
+      return const _HomeSkeleton();
     }
 
     if (media.errorMessage != null && media.trending.isEmpty) {
@@ -137,32 +142,33 @@ class _HomeScreenState extends State<HomeScreen> {
                       child: const Icon(Icons.history_rounded, color: AppTheme.secondary, size: 16),
                     ),
                     const SizedBox(width: 10),
-                    const Text(
-                      'Continue Watching',
-                      style: TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w800,
-                        color: AppTheme.textPrimary,
+                    const Expanded(
+                      child: Text(
+                        'Continue Watching',
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                          color: AppTheme.textPrimary,
+                        ),
                       ),
                     ),
                   ],
                 ),
               ),
-              SizedBox(
-                height: 245,
-                child: ListView.builder(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 16.0),
-                  itemCount: library.history.length,
-                  itemBuilder: (context, index) {
-                    final entry = library.history[index];
-                    final item = MediaItem.fromJson(entry['item']);
-                    final s = entry['season'] ?? 1;
-                    final e = entry['episode'] ?? 1;
-                    final badge = item.mediaType == MediaType.movie ? null : 'S$s • E$e';
-                    return MediaCard(item: item, badgeText: badge);
-                  },
-                ),
+              Builder(
+                builder: (context) {
+                  final width = isWideLayout(context) ? 280.0 : 220.0;
+                  return SizedBox(
+                    height: width * 9 / 16 + math.max(52, captionHeight(context)),
+                    child: ListView.builder(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 16.0),
+                      itemCount: library.history.length,
+                      itemBuilder: (_, index) =>
+                          ContinueCard(entry: library.history[index], width: width),
+                    ),
+                  );
+                },
               ),
             ],
 
@@ -183,10 +189,10 @@ class _HomeScreenState extends State<HomeScreen> {
                 iconColor: AppTheme.dramaColor,
               ),
 
-            // ── AI & Sci-Fi Dramas ────────────────────────────────────
+            // ── AI-Generated Dramas (YouTube) ─────────────────────────
             if (media.selectedCategory == 'all' || media.selectedCategory == 'drama')
               MediaRow(
-                title: 'AI & Sci-Fi Dramas',
+                title: 'AI-Generated Dramas',
                 items: media.aiDramas,
                 icon: Icons.smart_toy_rounded,
                 iconColor: AppTheme.secondary,
@@ -258,14 +264,22 @@ class _HomeScreenState extends State<HomeScreen> {
     return Column(
       children: [
         SizedBox(
-          height: 390,
-          child: PageView.builder(
-            controller: _heroPageController,
-            itemCount: items.length,
-            onPageChanged: (idx) => setState(() => _currentHeroIndex = idx),
-            itemBuilder: (context, index) {
-              return _buildFeaturedHeroItem(context, items[index], library);
-            },
+          height: heroHeight(context),
+          child: Stack(
+            children: [
+              PageView.builder(
+                controller: _heroPageController,
+                itemCount: items.length,
+                onPageChanged: (idx) => setState(() => _currentHeroIndex = idx),
+                itemBuilder: (context, index) {
+                  return _buildFeaturedHeroItem(context, items[index], library);
+                },
+              ),
+              if (isDesktopPlatform && isWideLayout(context) && items.length > 1) ...[
+                _buildHeroArrow(Icons.chevron_left_rounded, 'Previous', safeIndex - 1, items.length),
+                _buildHeroArrow(Icons.chevron_right_rounded, 'Next', safeIndex + 1, items.length),
+              ],
+            ],
           ),
         ),
         if (items.length > 1)
@@ -292,6 +306,27 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Widget _buildHeroArrow(IconData icon, String tooltip, int target, int count) {
+    final isNext = tooltip == 'Next';
+    return Align(
+      alignment: isNext ? Alignment.centerRight : Alignment.centerLeft,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: IconButton(
+          tooltip: tooltip,
+          iconSize: 30,
+          style: IconButton.styleFrom(backgroundColor: Colors.black.withValues(alpha: 0.45)),
+          icon: Icon(icon, color: Colors.white),
+          onPressed: () => _heroPageController.animateToPage(
+            (target + count) % count,
+            duration: const Duration(milliseconds: 320),
+            curve: Curves.easeOutCubic,
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildFeaturedHeroItem(
     BuildContext context,
     MediaItem item,
@@ -299,14 +334,10 @@ class _HomeScreenState extends State<HomeScreen> {
   ) {
     final isSaved = library.isInWatchlist(item);
     final badgeColor = AppTheme.colorForMediaType(item.mediaType.name);
+    final isWide = isWideLayout(context);
 
     return GestureDetector(
-      onTap: () {
-        Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => DetailsScreen(item: item)),
-        );
-      },
+      onTap: () => openMediaItem(context, item),
       child: Stack(
         fit: StackFit.expand,
         children: [
@@ -316,7 +347,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 ? CachedNetworkImage(
                     imageUrl: item.backdropUrl!,
                     fit: BoxFit.cover,
-                    memCacheWidth: 960,
+                    memCacheWidth: isWide ? 1600 : 960,
+                    alignment: const Alignment(0, -0.4),
                     fadeInDuration: const Duration(milliseconds: 150),
                     errorWidget: (_, _, _) => const SizedBox(),
                   )
@@ -337,10 +369,21 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
           ),
+          if (isWide)
+            // Artwork is brightest on desktop, so shade the side the text sits on.
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [AppTheme.background.withValues(alpha: 0.85), Colors.transparent],
+                  stops: const [0.0, 0.6],
+                ),
+              ),
+            ),
           Positioned(
-            left: 20,
-            right: 20,
-            bottom: 16,
+            left: isWide ? 72 : 20,
+            right: isWide ? null : 20,
+            width: isWide ? 560 : null,
+            bottom: isWide ? 36 : 16,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -406,8 +449,8 @@ class _HomeScreenState extends State<HomeScreen> {
                   item.title,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 26,
+                  style: TextStyle(
+                    fontSize: isWide ? 38 : 26,
                     fontWeight: FontWeight.w900,
                     color: Colors.white,
                     height: 1.15,
@@ -429,24 +472,24 @@ class _HomeScreenState extends State<HomeScreen> {
                 const SizedBox(height: 6),
                 Text(
                   item.overview,
-                  maxLines: 2,
+                  maxLines: isWide ? 3 : 2,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 12.5, color: Colors.white70, height: 1.35),
+                  style: TextStyle(
+                    fontSize: isWide ? 14 : 12.5,
+                    color: Colors.white70,
+                    height: 1.4,
+                  ),
                 ),
                 const SizedBox(height: 14),
-                Row(
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
                   children: [
                     ElevatedButton.icon(
                       icon: const Icon(Icons.play_arrow_rounded, size: 20),
                       label: const Text('Watch Now'),
-                      onPressed: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(builder: (_) => DetailsScreen(item: item)),
-                        );
-                      },
+                      onPressed: () => openMediaItem(context, item),
                     ),
-                    const SizedBox(width: 10),
                     OutlinedButton.icon(
                       style: OutlinedButton.styleFrom(
                         foregroundColor: Colors.white,
@@ -463,7 +506,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         color: isSaved ? AppTheme.primary : Colors.white,
                       ),
                       label: Text(isSaved ? 'Saved' : 'Watchlist'),
-                      onPressed: () => library.toggleWatchlist(item),
+                      onPressed: () => toggleWatchlistWithNotice(context, item),
                     ),
                   ],
                 ),
@@ -487,50 +530,78 @@ class _HomeScreenState extends State<HomeScreen> {
         ? AppTheme.primary
         : AppTheme.colorForMediaType(categoryKey);
 
-    return GestureDetector(
-      onTap: () {
+    return ChoiceChip(
+      selected: isSelected,
+      showCheckmark: false,
+      avatar: Icon(icon, size: 16, color: isSelected ? Colors.white : AppTheme.textSecondary),
+      label: Text(label),
+      labelStyle: TextStyle(
+        fontSize: 13,
+        fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+        color: isSelected ? Colors.white : AppTheme.textSecondary,
+      ),
+      backgroundColor: AppTheme.surfaceLight,
+      selectedColor: activeColor,
+      side: BorderSide(
+        color: isSelected ? activeColor : Colors.white.withValues(alpha: 0.07),
+      ),
+      shape: const StadiumBorder(),
+      onSelected: (_) {
         setState(() => _currentHeroIndex = 0);
-        if (_heroPageController.hasClients) {
-          _heroPageController.jumpToPage(0);
-        }
+        if (_heroPageController.hasClients) _heroPageController.jumpToPage(0);
         context.read<MediaProvider>().setCategory(categoryKey);
       },
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        decoration: BoxDecoration(
-          color: isSelected ? activeColor : AppTheme.surfaceLight,
-          borderRadius: BorderRadius.circular(22),
-          border: Border.all(
-            color: isSelected ? activeColor : Colors.white.withValues(alpha: 0.07),
+    );
+  }
+}
+
+/// Placeholder shapes shown while the first load is in progress.
+class _HomeSkeleton extends StatelessWidget {
+  const _HomeSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    final isWide = isWideLayout(context);
+    Widget block(double width, double height) => Container(
+          width: width,
+          height: height,
+          margin: const EdgeInsets.only(right: 12),
+          decoration: BoxDecoration(
+            color: AppTheme.surfaceLight,
+            borderRadius: BorderRadius.circular(12),
           ),
-          boxShadow: isSelected
-              ? [
-                  BoxShadow(
-                    color: activeColor.withValues(alpha: 0.35),
-                    blurRadius: 8,
-                    offset: const Offset(0, 2),
-                  ),
-                ]
-              : null,
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
+        );
+
+    return Semantics(
+      label: 'Loading',
+      child: SingleChildScrollView(
+        physics: const NeverScrollableScrollPhysics(),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(
-              icon,
-              size: 14,
-              color: isSelected ? Colors.white : AppTheme.textSecondary,
-            ),
-            const SizedBox(width: 6),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                color: isSelected ? Colors.white : AppTheme.textSecondary,
+            Container(height: heroHeight(context), color: AppTheme.surface),
+            const LinearProgressIndicator(minHeight: 2, color: AppTheme.primary),
+            for (var row = 0; row < 3; row++)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 22, 0, 0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    block(170, 18),
+                    const SizedBox(height: 14),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      physics: const NeverScrollableScrollPhysics(),
+                      child: Row(
+                        children: [
+                          for (var i = 0; i < 12; i++)
+                            block(isWide ? 154 : 132, isWide ? 228 : 195),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
           ],
         ),
       ),

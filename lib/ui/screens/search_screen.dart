@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../models/media_item.dart';
 import '../../providers/media_provider.dart';
+import '../../providers/settings_provider.dart';
 import '../theme.dart';
 import '../widgets/media_card.dart';
 
@@ -10,30 +11,28 @@ class SearchScreen extends StatefulWidget {
   const SearchScreen({super.key});
 
   @override
-  State<SearchScreen> createState() => _SearchScreenState();
+  State<SearchScreen> createState() => SearchScreenState();
 }
 
-class _SearchScreenState extends State<SearchScreen> {
+class SearchScreenState extends State<SearchScreen> {
   final TextEditingController _controller = TextEditingController();
+  final FocusNode _focusNode = FocusNode();
   Timer? _debounce;
-  String _selectedFilter = 'all';
+  late String _selectedFilter;
 
-  static const List<String> _quickTags = [
-    'Squid Game',
-    'My Holo Love',
-    'Are You Human',
-    'Queen of Tears',
-    'Crash Landing on You',
-    'Lovely Runner',
-    'Alchemy of Souls',
-    'Black Mirror',
-    'Solo Leveling',
-  ];
+  @override
+  void initState() {
+    super.initState();
+    _selectedFilter = context.read<SettingsProvider>().searchFilter;
+  }
+
+  void focusField() => _focusNode.requestFocus();
 
   @override
   void dispose() {
     _debounce?.cancel();
     _controller.dispose();
+    _focusNode.dispose();
     super.dispose();
   }
 
@@ -67,10 +66,8 @@ class _SearchScreenState extends State<SearchScreen> {
     final media = context.watch<MediaProvider>();
     final hasQuery = _controller.text.trim().isNotEmpty;
     final filteredResults = _filterResults(media.searchResults);
-    final discoveryItems = [
-      ...media.asianDramas.take(6),
-      ...media.trending.take(6),
-    ];
+    final hasHistory = media.recommended.isNotEmpty;
+    final discoveryItems = hasHistory ? media.recommended : media.trending;
 
     return Scaffold(
       backgroundColor: AppTheme.background,
@@ -78,13 +75,19 @@ class _SearchScreenState extends State<SearchScreen> {
         title: const Text('Explore & Search'),
       ),
       body: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16.0),
+        padding: const EdgeInsets.symmetric(horizontal: 16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             // Search Input Field
             TextField(
               controller: _controller,
+              focusNode: _focusNode,
+              textInputAction: TextInputAction.search,
+              onSubmitted: (query) {
+                _debounce?.cancel();
+                context.read<MediaProvider>().search(query);
+              },
               style: const TextStyle(color: Colors.white, fontSize: 14.5),
               decoration: InputDecoration(
                 hintText: 'Search movies, dramas, series, or anime…',
@@ -131,7 +134,7 @@ class _SearchScreenState extends State<SearchScreen> {
                       child: CircularProgressIndicator(color: AppTheme.primary),
                     )
                   : !hasQuery
-                      ? _buildDiscoveryView(discoveryItems)
+                      ? _buildDiscoveryView(discoveryItems, media, hasHistory: hasHistory)
                       : filteredResults.isEmpty
                           ? Center(
                               child: Column(
@@ -147,10 +150,22 @@ class _SearchScreenState extends State<SearchScreen> {
                                     'No matches found for "${_controller.text}"',
                                     style: const TextStyle(color: AppTheme.textSecondary),
                                   ),
+                                  // The filter is remembered, so point out when it hides results.
+                                  if (media.searchResults.isNotEmpty)
+                                    TextButton(
+                                      onPressed: () {
+                                        setState(() => _selectedFilter = 'all');
+                                        context.read<SettingsProvider>().setSearchFilter('all');
+                                      },
+                                      child: Text('Show all ${media.searchResults.length} results'),
+                                    ),
                                 ],
                               ),
                             )
-                          : _buildMediaGrid(filteredResults),
+                          : MediaGrid(
+                              items: filteredResults,
+                              padding: const EdgeInsets.only(bottom: 24),
+                            ),
             ),
           ],
         ),
@@ -158,11 +173,16 @@ class _SearchScreenState extends State<SearchScreen> {
     );
   }
 
-  Widget _buildDiscoveryView(List<MediaItem> discoveryItems) {
+  Widget _buildDiscoveryView(
+    List<MediaItem> discoveryItems,
+    MediaProvider media, {
+    required bool hasHistory,
+  }) {
+    final popular = media.trending.take(10).map((i) => i.title);
     return ListView(
       children: [
         const Text(
-          'POPULAR SEARCHES',
+          'TRENDING NOW',
           style: TextStyle(
             fontSize: 11.5,
             fontWeight: FontWeight.w800,
@@ -174,7 +194,7 @@ class _SearchScreenState extends State<SearchScreen> {
         Wrap(
           spacing: 8,
           runSpacing: 8,
-          children: _quickTags.map((tag) {
+          children: popular.map((tag) {
             return ActionChip(
               backgroundColor: AppTheme.surfaceLight,
               side: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
@@ -190,9 +210,9 @@ class _SearchScreenState extends State<SearchScreen> {
         ),
         if (discoveryItems.isNotEmpty) ...[
           const SizedBox(height: 22),
-          const Text(
-            'RECOMMENDED FOR YOU',
-            style: TextStyle(
+          Text(
+            hasHistory ? 'BECAUSE OF WHAT YOU WATCHED' : 'POPULAR RIGHT NOW',
+            style: const TextStyle(
               fontSize: 11.5,
               fontWeight: FontWeight.w800,
               letterSpacing: 1.0,
@@ -200,81 +220,36 @@ class _SearchScreenState extends State<SearchScreen> {
             ),
           ),
           const SizedBox(height: 12),
-          GridView.builder(
+          MediaGrid(
+            items: discoveryItems,
             shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
             padding: const EdgeInsets.only(bottom: 24),
-            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-              maxCrossAxisExtent: 155,
-              childAspectRatio: 0.54,
-              crossAxisSpacing: 12,
-              mainAxisSpacing: 12,
-            ),
-            itemCount: discoveryItems.length,
-            itemBuilder: (context, index) {
-              return LayoutBuilder(
-                builder: (context, constraints) {
-                  return MediaCard(
-                    item: discoveryItems[index],
-                    width: constraints.maxWidth,
-                    height: constraints.maxHeight - 44,
-                    margin: EdgeInsets.zero,
-                  );
-                },
-              );
-            },
           ),
         ],
       ],
     );
   }
 
-  Widget _buildMediaGrid(List<MediaItem> items) {
-    return GridView.builder(
-      padding: const EdgeInsets.only(bottom: 24),
-      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: 155,
-        childAspectRatio: 0.54,
-        crossAxisSpacing: 12,
-        mainAxisSpacing: 12,
-      ),
-      itemCount: items.length,
-      itemBuilder: (context, index) {
-        return LayoutBuilder(
-          builder: (context, constraints) {
-            return MediaCard(
-              item: items[index],
-              width: constraints.maxWidth,
-              height: constraints.maxHeight - 44,
-              margin: EdgeInsets.zero,
-            );
-          },
-        );
-      },
-    );
-  }
-
   Widget _buildFilterChip(String label, String key) {
     final isSelected = _selectedFilter == key;
     final activeColor = key == 'all' ? AppTheme.primary : AppTheme.colorForMediaType(key);
-    return GestureDetector(
-      onTap: () => setState(() => _selectedFilter = key),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
-        decoration: BoxDecoration(
-          color: isSelected ? activeColor : AppTheme.surfaceLight,
-          borderRadius: BorderRadius.circular(18),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-            color: isSelected ? Colors.white : AppTheme.textSecondary,
-          ),
-        ),
+    return ChoiceChip(
+      selected: isSelected,
+      showCheckmark: false,
+      label: Text(label),
+      labelStyle: TextStyle(
+        fontSize: 13,
+        fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+        color: isSelected ? Colors.white : AppTheme.textSecondary,
       ),
+      backgroundColor: AppTheme.surfaceLight,
+      selectedColor: activeColor,
+      side: BorderSide(color: isSelected ? activeColor : Colors.white10),
+      shape: const StadiumBorder(),
+      onSelected: (_) {
+        setState(() => _selectedFilter = key);
+        context.read<SettingsProvider>().setSearchFilter(key);
+      },
     );
   }
 }

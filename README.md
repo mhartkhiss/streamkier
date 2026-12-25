@@ -7,14 +7,17 @@ A modern, ad-free streaming client for **Movies, TV Series, Anime, Short Dramas,
 ## ✨ Features
 
 - 🎬 **Fast Multi-Source Streaming**: Stream movies and series with instant server switching (**VidLink Pro**, **AutoEmbed**, **2Embed**, **VidSrc**).
-- ▶️ **Ad-Free YouTube + Background Play**: Built-in mobile YouTube experience with pre-roll/mid-roll JSON ad stripping, promoted slot hiding, background/lock-screen audio playback (`ForegroundService` + `WakeLock`), and automatic pause when switching tabs.
-- 🤖 **AI Dramas & Short Dramas**: Curated **AI & Sci-Fi Dramas** and vertical **Short Dramas** (ReelShort, DramaBox, ShortMax, K-Dramas, C-Dramas) with instant multi-part search and playback.
+- ▶️ **Ad-Free YouTube + Background Play**: YouTube itself with nothing around it, sign-in and preferences that last between launches, pre-roll/mid-roll JSON ad stripping, promoted slot hiding, background/lock-screen audio playback (`ForegroundService` + `WakeLock`), and automatic pause when switching tabs.
+- 🤖 **AI Dramas**: Dramas made with generative AI, found live on YouTube and played in the YouTube tab.
+- 📈 **Live Lists**: Trending, Asian dramas and recommendations come from live catalogs (Cinemeta, AniList) and refresh by themselves.
 - ⛩️ **Anime Support**: Anime discovery via **AniList GraphQL** with custom stream scraping ported from `allmanga`.
 - 🛡️ **Zero-Freeze Ad & Tracker Blocker**: Pre-compiled native regex content blockers + popup/redirect prevention and batched ad-block telemetry.
 - 📡 **Stream Sniffer**: Intercepts and exposes direct `.m3u8` HLS playlist URLs with one-tap clipboard copy.
-- 📺 **TV & Series Support**: Season selector, lazy-loaded episode guide with thumbnails, synopses, and auto-hiding immersive player controls.
+- 📺 **TV & Series Support**: Season selector, lazy-loaded episode guide with thumbnails, synopses, and immersive player controls that hide after 4 seconds or on tap.
+- 🔊 **Remembers Everything**: Volume, server, position in each episode, last season, filters, tabs and window size.
+- 🖥️ **Windows and Android Layouts**: Side rail, hover states and shortcuts (`Ctrl+F`, `Ctrl+1`–`5`, `F5`) on Windows; bottom bar and back-button navigation on Android.
 - 📚 **Library & Watch History**: Keep track of your watchlist and resume watched episodes from where you left off.
-- 🔍 **Unified Search**: Search across movies, TV series, anime, and dramas with live results.
+- 🔍 **Unified Search**: Search across movies, TV series, anime, and dramas with live results and no duplicates.
 - 🎨 **Streamkier Dark Theme**: Sleek dark aesthetic (`#0A0A0A`) with crimson/coral accents and custom launcher icons.
 
 ---
@@ -32,7 +35,11 @@ streamkier/
 │   │   ├── tmdb_service.dart       # REST client for TMDB (movies/tv)
 │   │   ├── anilist_service.dart    # GraphQL client for anime
 │   │   ├── allmanga_service.dart   # Hex cipher decipher & stream resolver
-│   │   ├── drama_service.dart      # Curated Short Dramas & AI/Sci-Fi Dramas
+│   │   ├── drama_service.dart      # Live drama, movie & series catalogs and id lookup
+│   │   ├── youtube_service.dart    # Finds AI-generated dramas on YouTube
+│   │   ├── search_merger.dart      # Merges and de-duplicates search results
+│   │   ├── player_script.dart      # Autoplay, volume & resume inside the player page
+│   │   ├── app_web_view.dart       # Shared browser profile & full screen on Windows
 │   │   ├── ad_blocker_service.dart # Pre-compiled ContentBlockers & YouTube ad-strip/bg-play JS
 │   │   └── storage_service.dart    # SharedPreferences local persistence
 │   ├── providers/
@@ -41,15 +48,17 @@ streamkier/
 │   │   └── settings_provider.dart  # API keys, server selection & batched ad-blocking stats
 │   ├── ui/
 │   │   ├── screens/
-│   │   │   ├── main_screen.dart    # Bottom nav shell (Home, YouTube, Search, Library, Settings)
+│   │   │   ├── main_screen.dart    # Side rail / bottom bar shell and shortcuts
 │   │   │   ├── home_screen.dart    # Featured banner, category chips, media rows
-│   │   │   ├── youtube_screen.dart # Ad-free YouTube with background play & quick filter pills
+│   │   │   ├── youtube_screen.dart # Ad-free YouTube with background play
 │   │   │   ├── search_screen.dart  # Live search grid across Movies, TV, Anime & Dramas
 │   │   │   ├── details_screen.dart # Backdrops, season selector, lazy episode list
-│   │   │   ├── player_screen.dart  # Immersive InAppWebView player with auto-hiding controls
+│   │   │   ├── player_screen.dart  # Immersive InAppWebView player, controls hide on tap or after 4s
 │   │   │   ├── library_screen.dart # Watchlist & watch history tabs
 │   │   │   └── settings_screen.dart# Preferences, server default & TMDB key configuration
+│   │   ├── app_navigation.dart     # Tab state & opening titles
 │   │   ├── widgets/
+│   │   │   ├── continue_card.dart  # Continue Watching tile with progress
 │   │   │   ├── media_card.dart     # GPU-optimized poster card with rating and tags
 │   │   │   └── media_row.dart      # Horizontal scrolling carousel
 │   │   └── theme.dart              # Streamkier dark theme palette

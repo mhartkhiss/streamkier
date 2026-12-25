@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -11,8 +12,15 @@ import 'package:streambert_flutter/providers/settings_provider.dart';
 import 'package:streambert_flutter/services/ad_blocker_service.dart';
 import 'package:streambert_flutter/services/anilist_service.dart';
 import 'package:streambert_flutter/services/drama_service.dart';
+import 'package:streambert_flutter/services/search_merger.dart';
 import 'package:streambert_flutter/services/storage_service.dart';
 import 'package:streambert_flutter/services/tmdb_service.dart';
+
+class _Offline extends HttpOverrides {
+  @override
+  HttpClient createHttpClient(SecurityContext? context) =>
+      throw const SocketException('offline');
+}
 
 void main() {
   setUpAll(() {
@@ -49,8 +57,14 @@ void main() {
     });
 
     test('3. getDetailsAndSeasons resolves episodes and TMDB ID for a K-Drama without API key', () async {
-      final dramas = await dramaService.getAsianDramas();
-      final cloy = dramas.firstWhere((d) => d.title.contains('Crash Landing on You'));
+      const cloy = MediaItem(
+        id: 'tt10850932',
+        imdbId: 'tt10850932',
+        title: 'Crash Landing on You',
+        overview: '',
+        mediaType: MediaType.drama,
+        source: 'cinemeta',
+      );
 
       final resolved = await dramaService.getDetailsAndSeasons(cloy);
       expect(resolved, isNotNull);
@@ -85,12 +99,38 @@ void main() {
       // ignore: avoid_print
       print('2Embed Stream URL: $twoEmbedUrl');
 
-      expect(vidsrcUrl, equals('https://vidsrc.to/embed/tv/94796/1/1'));
+      expect(vidsrcUrl, equals('https://vidsrc.sh/embed/tv/94796/1/1/'));
       expect(twoEmbedUrl, equals('https://www.2embed.cc/embedtv/94796&s=1&e=1'));
     });
 
+    test('a title whose lookup failed once works on the next try', () async {
+      const film = MediaItem(
+        id: 'tt0056923',
+        imdbId: 'tt0056923',
+        title: 'Charade',
+        overview: '',
+        mediaType: MediaType.movie,
+        source: 'cinemeta',
+      );
+      // As on a slow first launch: the first request fails, then the network is fine.
+      final service = DramaService();
+      final first = await HttpOverrides.runWithHttpOverrides(
+        () => service.getDetailsAndSeasons(film),
+        _Offline(),
+      );
+      expect(first?.details.isStreamable, isFalse);
+      final second = await service.getDetailsAndSeasons(film);
+      expect(second?.details.effectiveTmdbId, '4808');
+    });
+
     test('4. Search finds dramas across TVMaze and Cinemeta without API key', () async {
-      final results = await dramaService.search('Queen of Tears');
+      final found = await dramaService.search('Queen of Tears');
+      final results = SearchMerger.merge(
+        'Queen of Tears',
+        movies: found.movies,
+        series: found.series,
+        tvMaze: found.tvMaze,
+      );
       expect(results, isNotEmpty);
       // ignore: avoid_print
       print('Search "Queen of Tears" returned ${results.length} results. Top match: ${results.first.title} (${results.first.mediaType.name})');
@@ -122,6 +162,8 @@ void main() {
 
       expect(provider.errorMessage, isNull);
       expect(provider.asianDramas, isNotEmpty);
+      expect(provider.aiDramas, isNotEmpty);
+      expect(provider.aiDramas.every((d) => d.isYouTube), isTrue);
       expect(provider.topDramas, isNotEmpty);
       expect(provider.popularMovies, isNotEmpty);
       expect(provider.popularTv, isNotEmpty);
@@ -191,5 +233,6 @@ void main() {
 
     await tester.tap(find.text('Dramas'));
     await tester.pump();
+    await tester.pumpWidget(const SizedBox());
   });
 }

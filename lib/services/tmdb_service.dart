@@ -5,7 +5,7 @@ import '../models/media_item.dart';
 
 class TmdbService {
   static const String _baseUrl = 'https://api.themoviedb.org/3';
-  final String apiKey;
+  String apiKey;
 
   TmdbService({required this.apiKey});
 
@@ -116,7 +116,7 @@ class TmdbService {
   }
 
   Future<List<MediaItem>> getSimilar(MediaType type, String id) async {
-    final endpoint = type == MediaType.movie ? '/movie/$id/similar' : '/tv/$id/similar';
+    final endpoint = type == MediaType.movie ? '/movie/$id/recommendations' : '/tv/$id/recommendations';
     final data = await _get(endpoint);
     final results = data['results'] as List? ?? [];
     return results.map((item) => MediaItem.fromTmdbJson(item, explicitType: type)).toList();

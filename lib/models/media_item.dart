@@ -12,9 +12,10 @@ class MediaItem {
   final List<String> genres;
   final int? numberOfSeasons;
   final int? numberOfEpisodes;
-  final String source; // 'tmdb', 'anilist', 'cinemeta', or 'tvmaze'
+  final String source; // 'tmdb', 'anilist', 'cinemeta', 'tvmaze', or 'youtube'
   final String? tmdbId; // Resolved TMDB ID for streaming providers
   final String? imdbId; // Resolved IMDb ID (tt...) for metadata & streaming
+  final String? runtime; // Display length, e.g. '52:37' (YouTube videos only)
 
   const MediaItem({
     required this.id,
@@ -31,7 +32,30 @@ class MediaItem {
     this.source = 'tmdb',
     this.tmdbId,
     this.imdbId,
+    this.runtime,
   });
+
+  bool get isYouTube => source == 'youtube';
+  bool get isMovie => mediaType == MediaType.movie;
+
+  /// Whether [other] is the same title, even if it came from another catalog and so
+  /// has a different [id]. TVMaze, TMDB and AniList ids overlap, so ids alone clash.
+  bool isSameTitle(MediaItem other) {
+    if (isMovie != other.isMovie) return false;
+    // AniList lists each season separately, all sharing one TMDB/IMDb id.
+    if (source == 'anilist' || other.source == 'anilist') {
+      return source == other.source && id == other.id;
+    }
+    if (_has(imdbId) && _has(other.imdbId)) return imdbId == other.imdbId;
+    final tmdb = _ownTmdbId;
+    final otherTmdb = other._ownTmdbId;
+    if (tmdb != null && otherTmdb != null) return tmdb == otherTmdb;
+    return source == other.source && id == other.id;
+  }
+
+  static bool _has(String? value) => value != null && value.isNotEmpty;
+
+  String? get _ownTmdbId => _has(tmdbId) ? tmdbId : (source == 'tmdb' ? id : null);
 
   String get effectiveTmdbId {
     if (tmdbId != null && tmdbId!.isNotEmpty) return tmdbId!;
@@ -40,6 +64,9 @@ class MediaItem {
     if (id.startsWith('tt')) return id;
     return '';
   }
+
+  /// The streaming servers only understand numeric TMDB ids, not IMDb's "tt…".
+  bool get isStreamable => int.tryParse(effectiveTmdbId) != null;
 
   MediaItem copyWith({
     String? id,
@@ -56,6 +83,7 @@ class MediaItem {
     String? source,
     String? tmdbId,
     String? imdbId,
+    String? runtime,
   }) {
     return MediaItem(
       id: id ?? this.id,
@@ -72,6 +100,7 @@ class MediaItem {
       source: source ?? this.source,
       tmdbId: tmdbId ?? this.tmdbId,
       imdbId: imdbId ?? this.imdbId,
+      runtime: runtime ?? this.runtime,
     );
   }
 
@@ -280,7 +309,8 @@ class MediaItem {
           .trim(),
       posterPath: poster,
       backdropPath: banner ?? poster,
-      mediaType: MediaType.anime,
+      // Anime films have no episodes, so they stream and display as movies.
+      mediaType: format == 'MOVIE' ? MediaType.movie : MediaType.anime,
       rating: ((json['averageScore'] as num?)?.toDouble() ?? 0.0) / 10.0,
       releaseDate: startYear,
       genres: genresList,
@@ -304,6 +334,7 @@ class MediaItem {
         'source': source,
         'tmdbId': tmdbId,
         'imdbId': imdbId,
+        'runtime': runtime,
       };
 
   factory MediaItem.fromJson(Map<String, dynamic> json) => MediaItem(
@@ -324,5 +355,6 @@ class MediaItem {
         source: json['source'] ?? 'tmdb',
         tmdbId: json['tmdbId'],
         imdbId: json['imdbId'],
+        runtime: json['runtime'],
       );
 }

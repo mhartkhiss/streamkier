@@ -66,6 +66,9 @@ class StreamingSource {
     }
   }
 
+  static StreamingSource byId(String id) =>
+      allSources.firstWhere((s) => s.id == id, orElse: () => allSources.first);
+
   static const List<StreamingSource> allSources = [
     StreamingSource(
       id: 'vidlink',

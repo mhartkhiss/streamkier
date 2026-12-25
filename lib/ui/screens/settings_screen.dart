@@ -3,6 +3,8 @@ import 'package:provider/provider.dart';
 import '../../models/streaming_source.dart';
 import '../../providers/media_provider.dart';
 import '../../providers/settings_provider.dart';
+import '../../services/tmdb_service.dart';
+import '../app_navigation.dart';
 import '../theme.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -38,7 +40,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
         title: const Text('Settings'),
       ),
       body: ListView(
-        padding: const EdgeInsets.all(16.0),
+        padding: EdgeInsets.symmetric(
+          horizontal: isWideLayout(context)
+              ? ((MediaQuery.sizeOf(context).width - 84 - 760) / 2).clamp(16.0, double.infinity)
+              : 16,
+          vertical: 16,
+        ),
         children: [
           // ── AdBlock Shield Banner ───────────────────────────────────
           Container(
@@ -96,34 +103,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           const SizedBox(height: 8),
           Card(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<String>(
-                  isExpanded: true,
-                  dropdownColor: AppTheme.surface,
-                  value: settings.defaultSource,
-                  items: StreamingSource.allSources
-                      .where((s) => !s.isAnimeOnly)
-                      .map((s) => DropdownMenuItem(
-                            value: s.id,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Text(s.name, style: const TextStyle(fontWeight: FontWeight.w600)),
-                                Text(
-                                  s.description,
-                                  style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary),
-                                ),
-                              ],
-                            ),
-                          ))
-                      .toList(),
-                  onChanged: (val) {
-                    if (val != null) settings.setDefaultSource(val);
-                  },
-                ),
+            clipBehavior: Clip.antiAlias,
+            child: RadioGroup<String>(
+              groupValue: StreamingSource.byId(settings.defaultSource).id,
+              onChanged: (id) {
+                if (id != null) settings.setDefaultSource(id);
+              },
+              child: Column(
+                children: [
+                  for (final s in StreamingSource.allSources.where((s) => !s.isAnimeOnly))
+                    RadioListTile<String>(
+                      value: s.id,
+                      activeColor: AppTheme.primary,
+                      title: Text(
+                        s.name,
+                        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                      ),
+                      subtitle: Text(
+                        s.description,
+                        style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                      ),
+                    ),
+                ],
               ),
             ),
           ),
@@ -152,7 +153,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                   const SizedBox(height: 6),
                   const Text(
-                    'Used to fetch posters, movie synopsis, and trending lists.',
+                    'Optional. Adds TMDB trending lists, artwork and cast to the built-in sources.',
                     style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
                   ),
                   const SizedBox(height: 12),
@@ -164,27 +165,49 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      ElevatedButton(
-                        onPressed: () async {
-                          await settings.setApiKey(_apiKeyController.text);
-                          if (context.mounted) {
-                            context.read<MediaProvider>().fetchHomeContent();
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('API Key saved and refreshed!')),
-                            );
-                          }
-                        },
-                        child: const Text('Save & Refresh'),
-                      ),
-                    ],
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: ElevatedButton(
+                      onPressed: () async {
+                        await settings.setApiKey(_apiKeyController.text);
+                        if (context.mounted) {
+                          // The running service has to learn the key too, not just storage.
+                          context.read<TmdbService>().apiKey = settings.apiKey;
+                          context.read<MediaProvider>().fetchHomeContent();
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('API Key saved and refreshed!')),
+                          );
+                        }
+                      },
+                      child: const Text('Save & Refresh'),
+                    ),
                   ),
                 ],
               ),
             ),
           ),
+          if (isDesktopPlatform) ...[
+            const SizedBox(height: 24),
+            const Text(
+              'KEYBOARD SHORTCUTS',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+                color: AppTheme.textSecondary,
+                letterSpacing: 1,
+              ),
+            ),
+            const SizedBox(height: 8),
+            const Card(
+              child: Padding(
+                padding: EdgeInsets.all(16),
+                child: Text(
+                  'Ctrl + F   Search\nCtrl + 1 to 5   Switch tabs\nF5   Refresh Home',
+                  style: TextStyle(fontSize: 13, height: 1.8, color: Colors.white70),
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: 24),
 
           // ── About ───────────────────────────────────────────────────
@@ -204,7 +227,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 const ListTile(
                   leading: Icon(Icons.info_outline, color: AppTheme.primary),
                   title: Text('streamkier'),
-                  subtitle: Text('Cross-platform Android port • v1.0.0'),
+                  subtitle: Text('For Windows and Android • v1.0.0'),
                 ),
                 const Divider(height: 1, color: Colors.white10),
                 const ListTile(

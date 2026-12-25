@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../models/media_item.dart';
+import '../app_navigation.dart';
 import '../theme.dart';
 import 'media_card.dart';
 
@@ -50,28 +51,7 @@ class _MediaRowState extends State<MediaRow> {
           appBar: AppBar(
             title: Text(widget.title),
           ),
-          body: GridView.builder(
-            padding: const EdgeInsets.all(16),
-            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-              maxCrossAxisExtent: 155,
-              childAspectRatio: 0.54,
-              crossAxisSpacing: 12,
-              mainAxisSpacing: 12,
-            ),
-            itemCount: widget.items.length,
-            itemBuilder: (context, index) {
-              return LayoutBuilder(
-                builder: (context, constraints) {
-                  return MediaCard(
-                    item: widget.items[index],
-                    width: constraints.maxWidth,
-                    height: constraints.maxHeight - 44,
-                    margin: EdgeInsets.zero,
-                  );
-                },
-              );
-            },
-          ),
+          body: MediaGrid(items: widget.items),
         ),
       ),
     );
@@ -80,7 +60,10 @@ class _MediaRowState extends State<MediaRow> {
   @override
   Widget build(BuildContext context) {
     if (widget.items.isEmpty) return const SizedBox.shrink();
-    final isWide = MediaQuery.sizeOf(context).width >= 700;
+    final isWide = isWideLayout(context);
+    final isVideo = widget.items.every((i) => i.isYouTube);
+    final cardWidth = isVideo ? (isWide ? 290.0 : 232.0) : (isWide ? 154.0 : 132.0);
+    final cardHeight = isVideo ? cardWidth * 9 / 16 : cardWidth * 1.48;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -117,14 +100,14 @@ class _MediaRowState extends State<MediaRow> {
                   color: AppTheme.textSecondary,
                   visualDensity: VisualDensity.compact,
                   tooltip: 'Scroll Left',
-                  onPressed: () => _scrollBy(-420),
+                  onPressed: () => _scrollBy(-840),
                 ),
                 IconButton(
                   icon: const Icon(Icons.chevron_right_rounded, size: 20),
                   color: AppTheme.textSecondary,
                   visualDensity: VisualDensity.compact,
                   tooltip: 'Scroll Right',
-                  onPressed: () => _scrollBy(420),
+                  onPressed: () => _scrollBy(840),
                 ),
               ],
               if (widget.items.length > 4)
@@ -132,9 +115,7 @@ class _MediaRowState extends State<MediaRow> {
                   onPressed: () => _openSeeAll(context),
                   style: TextButton.styleFrom(
                     foregroundColor: AppTheme.textSecondary,
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    minimumSize: Size.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
                   ),
                   child: const Row(
                     mainAxisSize: MainAxisSize.min,
@@ -152,14 +133,18 @@ class _MediaRowState extends State<MediaRow> {
           ),
         ),
         SizedBox(
-          height: 245,
+          height: cardHeight + captionHeight(context),
           child: ListView.builder(
             controller: _scrollController,
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 16.0),
             itemCount: widget.items.length,
             itemBuilder: (context, index) {
-              return MediaCard(item: widget.items[index]);
+              return MediaCard(
+                item: widget.items[index],
+                width: cardWidth,
+                height: cardHeight,
+              );
             },
           ),
         ),
