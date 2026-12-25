@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -39,6 +40,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool _showControls = true;
   String? _capturedStreamUrl;
   Timer? _hideControlsTimer;
+  final Set<String> _failedSources = {};
+
+  bool get _isDesktop =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.windows ||
+          defaultTargetPlatform == TargetPlatform.macOS ||
+          defaultTargetPlatform == TargetPlatform.linux);
 
   void _scheduleHideControls() {
     _hideControlsTimer?.cancel();
@@ -66,8 +74,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
     // Enable immersive cinema mode while keeping orientation unspecified (const [])
     // so Android's sensor and native corner "Rotate to landscape" button work freely.
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-    SystemChrome.setPreferredOrientations(const []);
+    if (!_isDesktop) {
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+      SystemChrome.setPreferredOrientations(const []);
+    }
 
     // Record watch history and resolve TMDB ID before loading WebView if needed
     WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -106,12 +116,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _hideControlsTimer?.cancel();
     // Restore edge-to-edge UI and leave orientation unlocked (const [])
     // so YouTube and other screens can rotate freely and show Android's rotate button.
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-    SystemChrome.setPreferredOrientations(const []);
+    if (!_isDesktop) {
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+      SystemChrome.setPreferredOrientations(const []);
+    }
     super.dispose();
   }
 
   void _toggleOrientation() {
+    if (_isDesktop) return;
     _scheduleHideControls();
     final isLandscape = MediaQuery.orientationOf(context) == Orientation.landscape;
     if (isLandscape) {
@@ -138,7 +151,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
   }
 
-  void _switchSource(StreamingSource newSource) {
+  void _switchSource(StreamingSource newSource, {bool isAutoFallback = false}) {
+    if (!isAutoFallback) {
+      _failedSources.clear();
+    }
     setState(() {
       _currentSource = newSource;
       _isLoading = true;
@@ -147,6 +163,35 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _webViewController?.loadUrl(
       urlRequest: URLRequest(url: WebUri(_buildStreamUrl())),
     );
+  }
+
+  bool _isCurrentMainHost(Uri reqUri) {
+    final currentHost = Uri.parse(_buildStreamUrl()).host.toLowerCase();
+    final reqHost = reqUri.host.toLowerCase();
+    return reqHost.isEmpty ||
+        reqHost == currentHost ||
+        reqHost.endsWith('.$currentHost');
+  }
+
+  void _tryAutoFallback(String reason) {
+    _failedSources.add(_currentSource.id);
+    final fallbackId = _currentSource.id == 'vidlink' ? 'autoembed' : 'vidlink';
+    if (_failedSources.contains(fallbackId)) {
+      if (mounted && _isLoading) {
+        setState(() => _isLoading = false);
+      }
+      return;
+    }
+    final fallback = StreamingSource.allSources.firstWhere((s) => s.id == fallbackId);
+    _switchSource(fallback, isAutoFallback: true);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Auto-switched to ${fallback.name} ($reason).'),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    }
   }
 
   @override
@@ -195,6 +240,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
                           set: function(_) {}
                         });
                       } catch(e) {}
+
+                      // Prevent false DevTools detection from DPI scaling on desktop
+                      try {
+                        Object.defineProperty(window, 'outerWidth', {
+                          get: function() { return window.innerWidth; }
+                        });
+                        Object.defineProperty(window, 'outerHeight', {
+                          get: function() { return window.innerHeight; }
+                        });
+                      } catch(e) {}
                     })();
                   ''',
                   injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
@@ -214,23 +269,31 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 loadWithOverviewMode: true,
                 supportMultipleWindows: false,
                 javaScriptCanOpenWindowsAutomatically: false,
+                useShouldOverrideUrlLoading: true,
                 useShouldInterceptRequest: false,
                 contentBlockers: AdBlockerService.getContentBlockers(),
               ),
               onWebViewCreated: (controller) {
                 _webViewController = controller;
-                controller.resumeTimers();
+                if (!_isDesktop) {
+                  controller.resumeTimers();
+                }
+                AdBlockerService.applyDesktopAdBlock(controller);
               },
               onEnterFullscreen: (_) {
-                SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-                SystemChrome.setPreferredOrientations([
-                  DeviceOrientation.landscapeLeft,
-                  DeviceOrientation.landscapeRight,
-                ]);
+                if (!_isDesktop) {
+                  SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+                  SystemChrome.setPreferredOrientations([
+                    DeviceOrientation.landscapeLeft,
+                    DeviceOrientation.landscapeRight,
+                  ]);
+                }
               },
               onExitFullscreen: (_) {
-                SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-                SystemChrome.setPreferredOrientations(const []);
+                if (!_isDesktop) {
+                  SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+                  SystemChrome.setPreferredOrientations(const []);
+                }
               },
               onCreateWindow: (controller, createWindowAction) async {
                 // Reject opening new windows/tabs (e.g. ad popunders)
@@ -298,7 +361,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 }
               },
               onLoadStart: (controller, url) {
-                controller.resumeTimers();
+                if (!_isDesktop) {
+                  controller.resumeTimers();
+                }
                 if (mounted && !_isLoading) {
                   setState(() => _isLoading = true);
                 }
@@ -310,34 +375,23 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 _scheduleHideControls();
               },
               onReceivedError: (controller, request, error) {
-                if (request.isForMainFrame ?? false) {
-                  final fallbackId = _currentSource.id == 'vidlink' ? 'autoembed' : 'vidlink';
-                  final fallback = StreamingSource.allSources.firstWhere((s) => s.id == fallbackId);
-                  _switchSource(fallback);
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text('Auto-switched to ${fallback.name} for faster playback.'),
-                        duration: const Duration(seconds: 2),
-                      ),
-                    );
-                  }
+                if (!(request.isForMainFrame ?? false)) return;
+                final desc = error.description.toLowerCase();
+                if (error.type == WebResourceErrorType.CANCELLED ||
+                    desc.contains('aborted') ||
+                    desc.contains('canceled')) {
+                  return;
                 }
+                if (!_isCurrentMainHost(request.url)) return;
+                _tryAutoFallback('connection error');
               },
               onReceivedHttpError: (controller, request, errorResponse) {
-                if ((request.isForMainFrame ?? false) && (errorResponse.statusCode ?? 200) >= 400) {
-                  final fallbackId = _currentSource.id == 'vidlink' ? 'autoembed' : 'vidlink';
-                  final fallback = StreamingSource.allSources.firstWhere((s) => s.id == fallbackId);
-                  _switchSource(fallback);
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text('Auto-switched to ${fallback.name} due to server error.'),
-                        duration: const Duration(seconds: 2),
-                      ),
-                    );
-                  }
+                if (!(request.isForMainFrame ?? false) ||
+                    (errorResponse.statusCode ?? 200) < 400) {
+                  return;
                 }
+                if (!_isCurrentMainHost(request.url)) return;
+                _tryAutoFallback('server error');
               },
             ),
 
@@ -432,11 +486,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                 );
                               },
                             ),
-                          IconButton(
-                            icon: const Icon(Icons.screen_rotation_rounded, color: Colors.white),
-                            tooltip: 'Rotate Screen',
-                            onPressed: _toggleOrientation,
-                          ),
+                          if (!_isDesktop)
+                            IconButton(
+                              icon: const Icon(Icons.screen_rotation_rounded, color: Colors.white),
+                              tooltip: 'Rotate Screen',
+                              onPressed: _toggleOrientation,
+                            ),
                           IconButton(
                             icon: const Icon(Icons.refresh, color: Colors.white),
                             onPressed: () {

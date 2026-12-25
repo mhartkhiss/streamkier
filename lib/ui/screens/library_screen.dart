@@ -71,8 +71,8 @@ class _WatchlistView extends StatelessWidget {
 
     return GridView.builder(
       padding: const EdgeInsets.all(16),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 3,
+      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+        maxCrossAxisExtent: 155,
         childAspectRatio: 0.54,
         crossAxisSpacing: 12,
         mainAxisSpacing: 12,

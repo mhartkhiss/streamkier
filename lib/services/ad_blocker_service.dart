@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 class AdBlockerService {
@@ -225,7 +226,62 @@ class AdBlockerService {
     }),
   );
 
-  static List<ContentBlocker> getContentBlockers() => _cachedContentBlockers;
+  static List<ContentBlocker>? getContentBlockers() {
+    if (kIsWeb ||
+        (defaultTargetPlatform != TargetPlatform.android &&
+            defaultTargetPlatform != TargetPlatform.iOS &&
+            defaultTargetPlatform != TargetPlatform.macOS)) {
+      return null;
+    }
+    return _cachedContentBlockers;
+  }
+
+  static const List<String> cdpBlockedUrls = [
+    '*doubleclick.net*',
+    '*google-analytics.com*',
+    '*googletagmanager.com*',
+    '*googlesyndication.com*',
+    '*adservice.google.*',
+    '*mc.yandex.*',
+    '*profitableratecpm.com*',
+    '*acscdn.com*',
+    '*protrafficinspector.com*',
+    '*histats.com*',
+    '*usrpubtrk.com*',
+    '*adexchangeclear.com*',
+    '*popads.net*',
+    '*popcash.net*',
+    '*adnxs.com*',
+    '*adsystem.com*',
+    '*track.trafficjunky.com*',
+    '*exoclick.com*',
+    '*juicyads.com*',
+    '*tsyndicate.com*',
+    '*onclickbright.com*',
+    '*alwingulla.com*',
+    '*in-page-push.com*',
+    '*bet365.*',
+    '*1xbet.*',
+    '*disable-devtool*',
+    '*createlouisville.org*',
+    '*tagivi.com*',
+    '*vidlink.pro/api/mercury*',
+    '*vidlink.pro/api/venus*',
+    '*youtube.com/api/stats/ads*',
+    '*youtube.com/pagead/*',
+    '*youtube.com/ptracking*',
+    '*youtube.com/get_midroll_*',
+  ];
+
+  static Future<void> applyDesktopAdBlock(InAppWebViewController controller) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.windows) return;
+    try {
+      await controller.callDevToolsProtocolMethod(
+        methodName: 'Network.setBlockedURLs',
+        parameters: {'urls': cdpBlockedUrls},
+      );
+    } catch (_) {}
+  }
 
   static bool isBlockedUrl(String url) {
     return _combinedBlockRegex.hasMatch(url);

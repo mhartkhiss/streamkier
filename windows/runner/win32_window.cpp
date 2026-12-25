@@ -3,9 +3,90 @@
 #include <dwmapi.h>
 #include <flutter_windows.h>
 
+#include <algorithm>
+
 #include "resource.h"
 
 namespace {
+
+constexpr const wchar_t kWindowStateRegKey[] = L"Software\\Streamkier\\Window";
+constexpr const wchar_t kWindowWidthValue[] = L"Width";
+constexpr const wchar_t kWindowHeightValue[] = L"Height";
+constexpr const wchar_t kWindowMaximizedValue[] = L"Maximized";
+
+void LoadSavedWindowSize(unsigned int default_width,
+                         unsigned int default_height,
+                         unsigned int& out_width,
+                         unsigned int& out_height,
+                         bool& out_maximized) {
+  out_width = default_width;
+  out_height = default_height;
+  out_maximized = false;
+
+  DWORD val = 0;
+  DWORD size = sizeof(val);
+  if (RegGetValueW(HKEY_CURRENT_USER, kWindowStateRegKey, kWindowWidthValue,
+                   RRF_RT_REG_DWORD, nullptr, &val, &size) == ERROR_SUCCESS) {
+    out_width = std::clamp(static_cast<unsigned int>(val), 800u, 3840u);
+  }
+
+  size = sizeof(val);
+  if (RegGetValueW(HKEY_CURRENT_USER, kWindowStateRegKey, kWindowHeightValue,
+                   RRF_RT_REG_DWORD, nullptr, &val, &size) == ERROR_SUCCESS) {
+    out_height = std::clamp(static_cast<unsigned int>(val), 540u, 2160u);
+  }
+
+  size = sizeof(val);
+  if (RegGetValueW(HKEY_CURRENT_USER, kWindowStateRegKey, kWindowMaximizedValue,
+                   RRF_RT_REG_DWORD, nullptr, &val, &size) == ERROR_SUCCESS) {
+    out_maximized = (val != 0);
+  }
+}
+
+void SaveWindowSize(HWND hwnd) {
+  if (!hwnd) {
+    return;
+  }
+
+  WINDOWPLACEMENT wp = {};
+  wp.length = sizeof(wp);
+  if (!GetWindowPlacement(hwnd, &wp)) {
+    return;
+  }
+
+  HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+  UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
+  double scale_factor = dpi / 96.0;
+  if (scale_factor <= 0.0) {
+    scale_factor = 1.0;
+  }
+
+  int phys_w = wp.rcNormalPosition.right - wp.rcNormalPosition.left;
+  int phys_h = wp.rcNormalPosition.bottom - wp.rcNormalPosition.top;
+  DWORD logical_w = std::clamp(
+      static_cast<unsigned int>(static_cast<double>(phys_w) / scale_factor + 0.5),
+      800u, 3840u);
+  DWORD logical_h = std::clamp(
+      static_cast<unsigned int>(static_cast<double>(phys_h) / scale_factor + 0.5),
+      540u, 2160u);
+  DWORD maximized = (wp.showCmd == SW_SHOWMAXIMIZED) ? 1u : 0u;
+
+  HKEY hkey = nullptr;
+  if (RegCreateKeyExW(HKEY_CURRENT_USER, kWindowStateRegKey, 0, nullptr,
+                      REG_OPTION_NON_VOLATILE, KEY_SET_VALUE, nullptr, &hkey,
+                      nullptr) == ERROR_SUCCESS) {
+    RegSetValueExW(hkey, kWindowWidthValue, 0, REG_DWORD,
+                   reinterpret_cast<const BYTE*>(&logical_w),
+                   sizeof(logical_w));
+    RegSetValueExW(hkey, kWindowHeightValue, 0, REG_DWORD,
+                   reinterpret_cast<const BYTE*>(&logical_h),
+                   sizeof(logical_h));
+    RegSetValueExW(hkey, kWindowMaximizedValue, 0, REG_DWORD,
+                   reinterpret_cast<const BYTE*>(&maximized),
+                   sizeof(maximized));
+    RegCloseKey(hkey);
+  }
+}
 
 /// Window attribute that enables dark mode window decorations.
 ///
@@ -128,16 +209,36 @@ bool Win32Window::Create(const std::wstring& title,
   const wchar_t* window_class =
       WindowClassRegistrar::GetInstance()->GetWindowClass();
 
-  const POINT target_point = {static_cast<LONG>(origin.x),
-                              static_cast<LONG>(origin.y)};
-  HMONITOR monitor = MonitorFromPoint(target_point, MONITOR_DEFAULTTONEAREST);
+  unsigned int logical_w = size.width;
+  unsigned int logical_h = size.height;
+  bool start_maximized = false;
+  LoadSavedWindowSize(size.width, size.height, logical_w, logical_h,
+                      start_maximized);
+
+  const POINT target_point = {0, 0};
+  HMONITOR monitor = MonitorFromPoint(target_point, MONITOR_DEFAULTTOPRIMARY);
   UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
   double scale_factor = dpi / 96.0;
 
+  int win_width = Scale(static_cast<int>(logical_w), scale_factor);
+  int win_height = Scale(static_cast<int>(logical_h), scale_factor);
+  int centered_x = Scale(static_cast<int>(origin.x), scale_factor);
+  int centered_y = Scale(static_cast<int>(origin.y), scale_factor);
+
+  MONITORINFO mi = {};
+  mi.cbSize = sizeof(mi);
+  if (GetMonitorInfo(monitor, &mi)) {
+    int work_w = mi.rcWork.right - mi.rcWork.left;
+    int work_h = mi.rcWork.bottom - mi.rcWork.top;
+    win_width = std::min(win_width, work_w);
+    win_height = std::min(win_height, work_h);
+    centered_x = mi.rcWork.left + (work_w - win_width) / 2;
+    centered_y = mi.rcWork.top + (work_h - win_height) / 2;
+  }
+
   HWND window = CreateWindow(
       window_class, title.c_str(), WS_OVERLAPPEDWINDOW,
-      Scale(origin.x, scale_factor), Scale(origin.y, scale_factor),
-      Scale(size.width, scale_factor), Scale(size.height, scale_factor),
+      centered_x, centered_y, win_width, win_height,
       nullptr, nullptr, GetModuleHandle(nullptr), this);
 
   if (!window) {
@@ -150,7 +251,12 @@ bool Win32Window::Create(const std::wstring& title,
 }
 
 bool Win32Window::Show() {
-  return ShowWindow(window_handle_, SW_SHOWNORMAL);
+  unsigned int dummy_w = 0;
+  unsigned int dummy_h = 0;
+  bool start_maximized = false;
+  LoadSavedWindowSize(1360, 820, dummy_w, dummy_h, start_maximized);
+  return ShowWindow(window_handle_,
+                    start_maximized ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
 }
 
 // static
@@ -179,6 +285,10 @@ Win32Window::MessageHandler(HWND hwnd,
                             WPARAM const wparam,
                             LPARAM const lparam) noexcept {
   switch (message) {
+    case WM_CLOSE:
+      SaveWindowSize(hwnd);
+      break;
+
     case WM_DESTROY:
       window_handle_ = nullptr;
       Destroy();
@@ -203,6 +313,9 @@ Win32Window::MessageHandler(HWND hwnd,
         // Size and position the child window.
         MoveWindow(child_content_, rect.left, rect.top, rect.right - rect.left,
                    rect.bottom - rect.top, TRUE);
+      }
+      if (wparam != SIZE_MINIMIZED && IsWindowVisible(hwnd)) {
+        SaveWindowSize(hwnd);
       }
       return 0;
     }

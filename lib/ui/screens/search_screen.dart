@@ -204,8 +204,8 @@ class _SearchScreenState extends State<SearchScreen> {
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
             padding: const EdgeInsets.only(bottom: 24),
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 3,
+            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+              maxCrossAxisExtent: 155,
               childAspectRatio: 0.54,
               crossAxisSpacing: 12,
               mainAxisSpacing: 12,
@@ -232,8 +232,8 @@ class _SearchScreenState extends State<SearchScreen> {
   Widget _buildMediaGrid(List<MediaItem> items) {
     return GridView.builder(
       padding: const EdgeInsets.only(bottom: 24),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 3,
+      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+        maxCrossAxisExtent: 155,
         childAspectRatio: 0.54,
         crossAxisSpacing: 12,
         mainAxisSpacing: 12,

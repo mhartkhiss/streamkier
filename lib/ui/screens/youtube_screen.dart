@@ -1,4 +1,5 @@
 import 'dart:collection';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -17,7 +18,14 @@ class YouTubeScreen extends StatefulWidget {
 }
 
 class _YouTubeScreenState extends State<YouTubeScreen> {
-  static const String _homeUrl = 'https://m.youtube.com';
+  static bool get _isDesktop =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.windows ||
+          defaultTargetPlatform == TargetPlatform.macOS ||
+          defaultTargetPlatform == TargetPlatform.linux);
+
+  static String get _homeUrl =>
+      _isDesktop ? 'https://www.youtube.com' : 'https://m.youtube.com';
 
   InAppWebViewController? _controller;
   final ValueNotifier<bool> _isLoadingNotifier = ValueNotifier<bool>(true);
@@ -27,42 +35,42 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
   String _currentUrl = _homeUrl;
   String _selectedTopic = 'Home';
 
-  static const List<({String label, IconData icon, String url})> _topics = [
-    (label: 'Home', icon: Icons.home_rounded, url: 'https://m.youtube.com'),
+  List<({String label, IconData icon, String url})> get _topics => [
+    (label: 'Home', icon: Icons.home_rounded, url: _homeUrl),
     (
       label: 'AI Dramas',
       icon: Icons.smart_toy_rounded,
-      url: 'https://m.youtube.com/results?search_query=AI+drama+short+film+series+full',
+      url: '$_homeUrl/results?search_query=AI+drama+short+film+series+full',
     ),
     (
       label: 'Short Dramas',
       icon: Icons.play_lesson_rounded,
-      url: 'https://m.youtube.com/results?search_query=full+short+drama+movie+eng+sub',
+      url: '$_homeUrl/results?search_query=full+short+drama+movie+eng+sub',
     ),
     (
       label: 'Trending',
       icon: Icons.local_fire_department_rounded,
-      url: 'https://m.youtube.com/feed/trending',
+      url: '$_homeUrl/feed/trending',
     ),
     (
       label: 'K-Drama OSTs',
       icon: Icons.queue_music_rounded,
-      url: 'https://m.youtube.com/results?search_query=kdrama+ost+playlist',
+      url: '$_homeUrl/results?search_query=kdrama+ost+playlist',
     ),
     (
       label: 'Trailers',
       icon: Icons.movie_creation_outlined,
-      url: 'https://m.youtube.com/results?search_query=official+trailer+4k',
+      url: '$_homeUrl/results?search_query=official+trailer+4k',
     ),
     (
       label: 'Music',
       icon: Icons.music_note_rounded,
-      url: 'https://m.youtube.com/results?search_query=top+music+hits',
+      url: '$_homeUrl/results?search_query=top+music+hits',
     ),
     (
       label: 'Anime Clips',
       icon: Icons.auto_awesome_rounded,
-      url: 'https://m.youtube.com/results?search_query=anime+ost+clips',
+      url: '$_homeUrl/results?search_query=anime+ost+clips',
     ),
   ];
 
@@ -71,7 +79,9 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
     super.initState();
     if (widget.isActive) {
       _hasActivated = true;
-      SystemChrome.setPreferredOrientations(const []);
+      if (!_isDesktop) {
+        SystemChrome.setPreferredOrientations(const []);
+      }
     }
   }
 
@@ -80,18 +90,24 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
     super.didUpdateWidget(oldWidget);
     if (widget.isActive != oldWidget.isActive) {
       if (widget.isActive) {
-        SystemChrome.setPreferredOrientations(const []);
+        if (!_isDesktop) {
+          SystemChrome.setPreferredOrientations(const []);
+        }
         if (!_hasActivated) {
           setState(() => _hasActivated = true);
         } else {
-          _controller?.resumeTimers();
+          if (!_isDesktop) {
+            _controller?.resumeTimers();
+          }
           _controller?.evaluateJavascript(
             source: 'window.__streamkierTabInactive = false;',
           );
         }
       } else {
-        SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-        SystemChrome.setPreferredOrientations(const []);
+        if (!_isDesktop) {
+          SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+          SystemChrome.setPreferredOrientations(const []);
+        }
         // Pause all playing videos, inline previews, and autoplay when leaving the YouTube tab
         // without calling global pauseTimers() (which would freeze PlayerScreen's WebView).
         _controller?.evaluateJavascript(
@@ -107,6 +123,7 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
   }
 
   void _toggleOrientation() {
+    if (_isDesktop) return;
     final isLandscape = MediaQuery.orientationOf(context) == Orientation.landscape;
     if (isLandscape) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -179,7 +196,7 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
 
     if (_isPureEmbedMode) {
       setState(() => _isPureEmbedMode = false);
-      _loadUrl('https://m.youtube.com/watch?v=$videoId');
+      _loadUrl('$_homeUrl/watch?v=$videoId');
     } else {
       setState(() => _isPureEmbedMode = true);
       _loadUrl('https://www.youtube-nocookie.com/embed/$videoId?autoplay=1&rel=0');
@@ -188,7 +205,8 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isLandscape = MediaQuery.orientationOf(context) == Orientation.landscape;
+    final isLandscape =
+        !_isDesktop && MediaQuery.orientationOf(context) == Orientation.landscape;
 
     return Scaffold(
       backgroundColor: AppTheme.background,
@@ -278,11 +296,12 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                     );
                   },
                 ),
-                IconButton(
-                  tooltip: 'Rotate to Landscape',
-                  icon: const Icon(Icons.screen_rotation_rounded, size: 19),
-                  onPressed: _toggleOrientation,
-                ),
+                if (!_isDesktop)
+                  IconButton(
+                    tooltip: 'Rotate to Landscape',
+                    icon: const Icon(Icons.screen_rotation_rounded, size: 19),
+                    onPressed: _toggleOrientation,
+                  ),
                 IconButton(
                   tooltip: 'Back',
                   icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 18),
@@ -399,22 +418,28 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                           allowsInlineMediaPlayback: true,
                           supportMultipleWindows: false,
                           javaScriptCanOpenWindowsAutomatically: false,
+                          useShouldOverrideUrlLoading: true,
                           useShouldInterceptRequest: false,
                           contentBlockers: AdBlockerService.getContentBlockers(),
                         ),
                         onWebViewCreated: (controller) {
                           _controller = controller;
+                          AdBlockerService.applyDesktopAdBlock(controller);
                         },
                         onEnterFullscreen: (_) {
-                          SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-                          SystemChrome.setPreferredOrientations([
-                            DeviceOrientation.landscapeLeft,
-                            DeviceOrientation.landscapeRight,
-                          ]);
+                          if (!_isDesktop) {
+                            SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+                            SystemChrome.setPreferredOrientations([
+                              DeviceOrientation.landscapeLeft,
+                              DeviceOrientation.landscapeRight,
+                            ]);
+                          }
                         },
                         onExitFullscreen: (_) {
-                          SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-                          SystemChrome.setPreferredOrientations(const []);
+                          if (!_isDesktop) {
+                            SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+                            SystemChrome.setPreferredOrientations(const []);
+                          }
                         },
                         onCreateWindow: (_, _) async => false,
                     shouldOverrideUrlLoading: (controller, navigationAction) async {

@@ -3,7 +3,7 @@ import '../../models/media_item.dart';
 import '../theme.dart';
 import 'media_card.dart';
 
-class MediaRow extends StatelessWidget {
+class MediaRow extends StatefulWidget {
   final String title;
   final List<MediaItem> items;
   final IconData? icon;
@@ -17,6 +17,30 @@ class MediaRow extends StatelessWidget {
     this.iconColor,
   });
 
+  @override
+  State<MediaRow> createState() => _MediaRowState();
+}
+
+class _MediaRowState extends State<MediaRow> {
+  final ScrollController _scrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _scrollBy(double delta) {
+    if (!_scrollController.hasClients) return;
+    final max = _scrollController.position.maxScrollExtent;
+    final target = (_scrollController.offset + delta).clamp(0.0, max);
+    _scrollController.animateTo(
+      target,
+      duration: const Duration(milliseconds: 280),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
   void _openSeeAll(BuildContext context) {
     Navigator.push(
       context,
@@ -24,22 +48,22 @@ class MediaRow extends StatelessWidget {
         builder: (_) => Scaffold(
           backgroundColor: AppTheme.background,
           appBar: AppBar(
-            title: Text(title),
+            title: Text(widget.title),
           ),
           body: GridView.builder(
             padding: const EdgeInsets.all(16),
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 3,
+            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+              maxCrossAxisExtent: 155,
               childAspectRatio: 0.54,
               crossAxisSpacing: 12,
               mainAxisSpacing: 12,
             ),
-            itemCount: items.length,
+            itemCount: widget.items.length,
             itemBuilder: (context, index) {
               return LayoutBuilder(
                 builder: (context, constraints) {
                   return MediaCard(
-                    item: items[index],
+                    item: widget.items[index],
                     width: constraints.maxWidth,
                     height: constraints.maxHeight - 44,
                     margin: EdgeInsets.zero,
@@ -55,7 +79,8 @@ class MediaRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (items.isEmpty) return const SizedBox.shrink();
+    if (widget.items.isEmpty) return const SizedBox.shrink();
+    final isWide = MediaQuery.sizeOf(context).width >= 700;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -64,20 +89,20 @@ class MediaRow extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(16, 12, 12, 10),
           child: Row(
             children: [
-              if (icon != null) ...[
+              if (widget.icon != null) ...[
                 Container(
                   padding: const EdgeInsets.all(6),
                   decoration: BoxDecoration(
-                    color: (iconColor ?? AppTheme.primary).withValues(alpha: 0.15),
+                    color: (widget.iconColor ?? AppTheme.primary).withValues(alpha: 0.15),
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: Icon(icon, size: 16, color: iconColor ?? AppTheme.primary),
+                  child: Icon(widget.icon, size: 16, color: widget.iconColor ?? AppTheme.primary),
                 ),
                 const SizedBox(width: 10),
               ],
               Expanded(
                 child: Text(
-                  title,
+                  widget.title,
                   style: const TextStyle(
                     fontSize: 17,
                     fontWeight: FontWeight.w800,
@@ -86,7 +111,23 @@ class MediaRow extends StatelessWidget {
                   ),
                 ),
               ),
-              if (items.length > 4)
+              if (isWide) ...[
+                IconButton(
+                  icon: const Icon(Icons.chevron_left_rounded, size: 20),
+                  color: AppTheme.textSecondary,
+                  visualDensity: VisualDensity.compact,
+                  tooltip: 'Scroll Left',
+                  onPressed: () => _scrollBy(-420),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.chevron_right_rounded, size: 20),
+                  color: AppTheme.textSecondary,
+                  visualDensity: VisualDensity.compact,
+                  tooltip: 'Scroll Right',
+                  onPressed: () => _scrollBy(420),
+                ),
+              ],
+              if (widget.items.length > 4)
                 TextButton(
                   onPressed: () => _openSeeAll(context),
                   style: TextButton.styleFrom(
@@ -113,11 +154,12 @@ class MediaRow extends StatelessWidget {
         SizedBox(
           height: 245,
           child: ListView.builder(
+            controller: _scrollController,
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 16.0),
-            itemCount: items.length,
+            itemCount: widget.items.length,
             itemBuilder: (context, index) {
-              return MediaCard(item: items[index]);
+              return MediaCard(item: widget.items[index]);
             },
           ),
         ),
