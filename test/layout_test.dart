@@ -1,4 +1,7 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -8,9 +11,11 @@ import 'package:streambert_flutter/providers/library_provider.dart';
 import 'package:streambert_flutter/providers/media_provider.dart';
 import 'package:streambert_flutter/providers/settings_provider.dart';
 import 'package:streambert_flutter/services/anilist_service.dart';
+import 'package:streambert_flutter/services/app_window.dart';
 import 'package:streambert_flutter/services/drama_service.dart';
 import 'package:streambert_flutter/services/storage_service.dart';
 import 'package:streambert_flutter/services/tmdb_service.dart';
+import 'package:streambert_flutter/services/update_service.dart';
 import 'package:streambert_flutter/services/youtube_service.dart';
 import 'package:streambert_flutter/ui/widgets/continue_card.dart';
 
@@ -73,7 +78,56 @@ class _FakeYouTube extends YouTubeService {
       ];
 }
 
+class _FakeUpdates extends UpdateService {
+  _FakeUpdates(super.storage);
+  final found = Completer<AppUpdate?>();
+  @override
+  Future<AppUpdate?> updateToOffer() => found.future;
+}
+
+/// Stands in for the browser, and counts how often a page is opened.
+class _FakeBrowser extends InAppWebViewPlatform {
+  int opened = 0;
+  @override
+  PlatformInAppWebViewWidget createPlatformInAppWebViewWidget(
+    PlatformInAppWebViewWidgetCreationParams params,
+  ) =>
+      _FakePage(params, this);
+}
+
+class _FakePage extends PlatformInAppWebViewWidget {
+  final _FakeBrowser browser;
+  _FakePage(super.params, this.browser) : super.implementation();
+  @override
+  Widget build(BuildContext context) => _FakePageView(browser);
+  @override
+  T controllerFromPlatform<T>(PlatformInAppWebViewController controller) =>
+      throw UnimplementedError();
+  @override
+  void dispose() {}
+}
+
+class _FakePageView extends StatefulWidget {
+  final _FakeBrowser browser;
+  const _FakePageView(this.browser);
+  @override
+  State<_FakePageView> createState() => _FakePageViewState();
+}
+
+class _FakePageViewState extends State<_FakePageView> {
+  @override
+  void initState() {
+    super.initState();
+    widget.browser.opened++;
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.expand();
+}
+
 void main() {
+  late _FakeUpdates updates;
+
   Future<void> pumpApp(WidgetTester tester, Size size, {double textScale = 1}) async {
     tester.platformDispatcher.textScaleFactorTestValue = textScale;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
@@ -94,6 +148,7 @@ void main() {
           Provider(create: (_) => TmdbService(apiKey: '')),
           Provider<AnilistService>(create: (_) => _FakeAnime()),
           Provider<DramaService>(create: (_) => _FakeDramas()),
+          Provider<UpdateService>(create: (_) => updates = _FakeUpdates(storage)),
           ChangeNotifierProvider(
             create: (ctx) => MediaProvider(
               tmdbService: ctx.read<TmdbService>(),
@@ -188,6 +243,60 @@ void main() {
     expect(find.text('Resume S2 E5'), findsOneWidget);
     final chip = tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Season 2'));
     expect(chip.selected, isTrue);
+  });
+
+  testWidgets('YouTube fills the window in full screen without reloading', (tester) async {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    const channel = MethodChannel('streamkier/app');
+    messenger.setMockMethodCallHandler(channel, (_) async => null);
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final browser = _FakeBrowser();
+    InAppWebViewPlatform.instance = browser;
+
+    const window = Size(1360, 820);
+    await pumpApp(tester, window);
+    await tester.tap(find.text('YouTube').last);
+    await tester.pumpAndSettle();
+    final page = find.byType(_FakePageView);
+    expect(tester.getSize(page).width, lessThan(window.width));
+
+    for (final leaveWith in [LogicalKeyboardKey.escape, LogicalKeyboardKey.f11]) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.f11);
+      await tester.pumpAndSettle();
+      expect(AppWindow.fullScreen.value, isTrue);
+      expect(find.byType(NavigationRail), findsNothing);
+      expect(tester.getSize(page), window);
+
+      await tester.sendKeyEvent(leaveWith);
+      await tester.pumpAndSettle();
+      expect(AppWindow.fullScreen.value, isFalse, reason: '$leaveWith');
+      expect(find.byType(NavigationRail), findsOneWidget);
+    }
+    expect(browser.opened, 1);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets('an update waits until the user is back from another page', (tester) async {
+    await pumpApp(tester, sizes['phone']!);
+    await tester.ensureVisible(find.byIcon(Icons.more_vert));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.more_vert));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Episodes & details'));
+    await tester.pumpAndSettle();
+    updates.found.complete(
+      AppUpdate(version: '9.0.0', notes: '', url: Uri(), size: 50000000),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Update available'), findsNothing);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Home'));
+    await tester.pumpAndSettle();
+    expect(find.text('Update available'), findsOneWidget);
+    await tester.tap(find.text('Later'));
+    await tester.pumpAndSettle();
+    expect(find.text('Update available'), findsNothing);
   });
 
   testWidgets('back returns to Home before leaving the app', (tester) async {

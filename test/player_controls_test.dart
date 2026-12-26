@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -8,6 +9,7 @@ import 'package:streambert_flutter/models/streaming_source.dart';
 import 'package:streambert_flutter/providers/library_provider.dart';
 import 'package:streambert_flutter/providers/settings_provider.dart';
 import 'package:streambert_flutter/services/anilist_service.dart';
+import 'package:streambert_flutter/services/app_window.dart';
 import 'package:streambert_flutter/services/storage_service.dart';
 import 'package:streambert_flutter/ui/screens/player_screen.dart';
 
@@ -127,6 +129,36 @@ void main() {
     await settle(tester);
     expectControls(visible: true);
   });
+
+  testWidgets('the full screen button follows the window, and leaving the player ends it', (
+    tester,
+  ) async {
+    final calls = <Object?>[];
+    const channel = MethodChannel('streamkier/app');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.arguments);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    await pumpPlayer(tester);
+    await tester.tap(find.byIcon(Icons.fullscreen_rounded));
+    await settle(tester);
+    expect(calls, [true]);
+    expect(find.byIcon(Icons.fullscreen_exit_rounded), findsOneWidget);
+
+    // The page or a key can change it too.
+    await AppWindow.setFullScreen(false);
+    await settle(tester);
+    expect(find.byIcon(Icons.fullscreen_rounded), findsOneWidget);
+
+    await AppWindow.setFullScreen(true);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    expect(calls, [true, false, true, false]);
+    expect(AppWindow.fullScreen.value, isFalse);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets('a failed lookup offers a retry instead of loading forever', (tester) async {
     final anilist = _FailingAnilistService();

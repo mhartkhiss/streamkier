@@ -1,5 +1,7 @@
 #include "flutter_window.h"
 
+#include <flutter/standard_method_codec.h>
+
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
@@ -27,6 +29,24 @@ bool FlutterWindow::OnCreate() {
   RegisterPlugins(flutter_controller_->engine());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
+  app_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), "streamkier/app",
+          &flutter::StandardMethodCodec::GetInstance());
+  app_channel_->SetMethodCallHandler(
+      [this](const auto& call, auto result) {
+        const bool* full_screen =
+            call.arguments() ? std::get_if<bool>(call.arguments()) : nullptr;
+        if (call.method_name() == "setFullScreen" && full_screen) {
+          SetFullScreen(*full_screen);
+          result->Success();
+        } else if (call.method_name() == "version") {
+          result->Success(flutter::EncodableValue(FLUTTER_VERSION));
+        } else {
+          result->NotImplemented();
+        }
+      });
+
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
   });
@@ -40,6 +60,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  app_channel_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }

@@ -14,6 +14,10 @@ constexpr const wchar_t kWindowWidthValue[] = L"Width";
 constexpr const wchar_t kWindowHeightValue[] = L"Height";
 constexpr const wchar_t kWindowMaximizedValue[] = L"Maximized";
 
+// Smallest size the layouts are made for, in logical pixels.
+constexpr unsigned int kMinWidth = 420;
+constexpr unsigned int kMinHeight = 560;
+
 void LoadSavedWindowSize(unsigned int default_width,
                          unsigned int default_height,
                          unsigned int& out_width,
@@ -27,13 +31,15 @@ void LoadSavedWindowSize(unsigned int default_width,
   DWORD size = sizeof(val);
   if (RegGetValueW(HKEY_CURRENT_USER, kWindowStateRegKey, kWindowWidthValue,
                    RRF_RT_REG_DWORD, nullptr, &val, &size) == ERROR_SUCCESS) {
-    out_width = std::clamp(static_cast<unsigned int>(val), 800u, 3840u);
+    out_width =
+        std::clamp(static_cast<unsigned int>(val), kMinWidth, 3840u);
   }
 
   size = sizeof(val);
   if (RegGetValueW(HKEY_CURRENT_USER, kWindowStateRegKey, kWindowHeightValue,
                    RRF_RT_REG_DWORD, nullptr, &val, &size) == ERROR_SUCCESS) {
-    out_height = std::clamp(static_cast<unsigned int>(val), 540u, 2160u);
+    out_height =
+        std::clamp(static_cast<unsigned int>(val), kMinHeight, 2160u);
   }
 
   size = sizeof(val);
@@ -65,10 +71,10 @@ void SaveWindowSize(HWND hwnd) {
   int phys_h = wp.rcNormalPosition.bottom - wp.rcNormalPosition.top;
   DWORD logical_w = std::clamp(
       static_cast<unsigned int>(static_cast<double>(phys_w) / scale_factor + 0.5),
-      800u, 3840u);
+      kMinWidth, 3840u);
   DWORD logical_h = std::clamp(
       static_cast<unsigned int>(static_cast<double>(phys_h) / scale_factor + 0.5),
-      540u, 2160u);
+      kMinHeight, 2160u);
   DWORD maximized = (wp.showCmd == SW_SHOWMAXIMIZED) ? 1u : 0u;
 
   HKEY hkey = nullptr;
@@ -286,8 +292,20 @@ Win32Window::MessageHandler(HWND hwnd,
                             LPARAM const lparam) noexcept {
   switch (message) {
     case WM_CLOSE:
-      SaveWindowSize(hwnd);
+      if (!full_screen_) {
+        SaveWindowSize(hwnd);
+      }
       break;
+
+    case WM_GETMINMAXINFO: {
+      HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+      double scale_factor = FlutterDesktopGetDpiForMonitor(monitor) / 96.0;
+      auto info = reinterpret_cast<MINMAXINFO*>(lparam);
+      info->ptMinTrackSize.x = Scale(static_cast<int>(kMinWidth), scale_factor);
+      info->ptMinTrackSize.y =
+          Scale(static_cast<int>(kMinHeight), scale_factor);
+      return 0;
+    }
 
     case WM_DESTROY:
       window_handle_ = nullptr;
@@ -314,7 +332,7 @@ Win32Window::MessageHandler(HWND hwnd,
         MoveWindow(child_content_, rect.left, rect.top, rect.right - rect.left,
                    rect.bottom - rect.top, TRUE);
       }
-      if (wparam != SIZE_MINIMIZED && IsWindowVisible(hwnd)) {
+      if (wparam != SIZE_MINIMIZED && !full_screen_ && IsWindowVisible(hwnd)) {
         SaveWindowSize(hwnd);
       }
       return 0;
@@ -332,6 +350,42 @@ Win32Window::MessageHandler(HWND hwnd,
   }
 
   return DefWindowProc(window_handle_, message, wparam, lparam);
+}
+
+void Win32Window::SetFullScreen(bool full_screen) {
+  if (!window_handle_ || full_screen == full_screen_) {
+    return;
+  }
+
+  if (full_screen) {
+    placement_before_full_screen_.length = sizeof(WINDOWPLACEMENT);
+    MONITORINFO monitor = {};
+    monitor.cbSize = sizeof(monitor);
+    if (!GetWindowPlacement(window_handle_, &placement_before_full_screen_) ||
+        !GetMonitorInfo(
+            MonitorFromWindow(window_handle_, MONITOR_DEFAULTTONEAREST),
+            &monitor)) {
+      return;
+    }
+    full_screen_ = true;
+    style_before_full_screen_ = GetWindowLongPtr(window_handle_, GWL_STYLE);
+    SetWindowLongPtr(
+        window_handle_, GWL_STYLE,
+        style_before_full_screen_ & ~(WS_OVERLAPPEDWINDOW | WS_MAXIMIZE));
+    const RECT& area = monitor.rcMonitor;
+    SetWindowPos(window_handle_, HWND_TOP, area.left, area.top,
+                 area.right - area.left, area.bottom - area.top,
+                 SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+  } else {
+    // SetWindowPlacement maximizes the window again if it was maximized.
+    SetWindowLongPtr(window_handle_, GWL_STYLE,
+                     style_before_full_screen_ & ~WS_MAXIMIZE);
+    SetWindowPlacement(window_handle_, &placement_before_full_screen_);
+    SetWindowPos(window_handle_, nullptr, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER |
+                     SWP_FRAMECHANGED);
+    full_screen_ = false;
+  }
 }
 
 void Win32Window::Destroy() {

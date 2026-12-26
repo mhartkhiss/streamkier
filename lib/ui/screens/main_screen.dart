@@ -3,8 +3,11 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../../providers/media_provider.dart';
 import '../../providers/settings_provider.dart';
+import '../../services/app_window.dart';
+import '../../services/update_service.dart';
 import '../app_navigation.dart';
 import '../theme.dart';
+import '../widgets/update_dialog.dart';
 import 'home_screen.dart';
 import 'library_screen.dart';
 import 'search_screen.dart';
@@ -33,11 +36,13 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
 
   final _youTubeKey = GlobalKey<YouTubeScreenState>();
   final _searchKey = GlobalKey<SearchScreenState>();
+  AppUpdate? _update;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _offerUpdate());
   }
 
   @override
@@ -48,12 +53,32 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) context.read<MediaProvider>().refreshIfStale();
+    if (state != AppLifecycleState.resumed) return;
+    context.read<MediaProvider>().refreshIfStale();
+    _offerUpdate();
+  }
+
+  /// Offers a new version, but never on top of a video or another page. If one is found while
+  /// something is playing, it waits for the next time the user is back here.
+  Future<void> _offerUpdate() async {
+    final service = context.read<UpdateService>();
+    final update = _update ??= await service.updateToOffer();
+    if (update == null || !mounted) return;
+    final isBusy = ModalRoute.of(context)?.isCurrent != true ||
+        context.read<MainNavigation>().tab == AppTab.youtube;
+    if (isBusy) return;
+    _update = null;
+    await showUpdateDialog(context, service: service, update: update);
   }
 
   void _goTo(AppTab tab) {
-    context.read<MainNavigation>().goTo(tab);
-    if (tab == AppTab.home) context.read<MediaProvider>().refreshIfStale();
+    final nav = context.read<MainNavigation>();
+    if (nav.tab != tab) AppWindow.setFullScreen(false);
+    nav.goTo(tab);
+    if (tab == AppTab.home) {
+      context.read<MediaProvider>().refreshIfStale();
+      _offerUpdate();
+    }
   }
 
   void _openSearch() {
@@ -70,13 +95,19 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ValueListenableBuilder(
+        valueListenable: AppWindow.fullScreen,
+        builder: (context, isFullScreen, _) => _buildShell(context, isFullScreen),
+      );
+
+  Widget _buildShell(BuildContext context, bool isFullScreen) {
     final nav = context.watch<MainNavigation>();
     final tab = nav.tab;
     final isWide = isWideLayout(context);
     final isLandscape = MediaQuery.orientationOf(context) == Orientation.landscape;
-    // A phone on its side has little height, so give all of it to the video.
-    final hideNavigation = !isDesktopPlatform && tab == AppTab.youtube && isLandscape;
+    // Full screen video, or a phone on its side, where the video needs all the height.
+    final hideNavigation =
+        tab == AppTab.youtube && (isFullScreen || (!isDesktopPlatform && isLandscape));
 
     final body = IndexedStack(
       index: tab.index,
@@ -114,9 +145,13 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
           child: Scaffold(
             backgroundColor: AppTheme.background,
             appBar: tab == AppTab.home && !isWide ? _buildHomeBar() : null,
-            body: isWide && !hideNavigation
-                ? Row(children: [_buildRail(tab), Expanded(child: body)])
-                : body,
+            // Always a Row, so the pages keep their state when the rail comes and goes.
+            body: Row(
+              children: [
+                if (isWide && !hideNavigation) _buildRail(tab) else const SizedBox.shrink(),
+                Expanded(child: body),
+              ],
+            ),
             bottomNavigationBar: isWide || hideNavigation
                 ? null
                 : NavigationBar(

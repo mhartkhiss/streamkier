@@ -13,7 +13,7 @@ class StorageService {
   static const String _keyHomeCategory = 'streambert_home_category';
   static const String _keySearchFilter = 'streambert_search_filter';
   static const String _keyLibraryTab = 'streambert_library_tab';
-  static const String _keyWindow = 'streambert_window';
+  static const String _keyUpdatePutOff = 'streambert_update_put_off';
 
   final SharedPreferences _prefs;
 
@@ -65,18 +65,18 @@ class StorageService {
   int getLibraryTab() => _prefs.getInt(_keyLibraryTab) ?? 0;
   Future<void> setLibraryTab(int index) => _prefs.setInt(_keyLibraryTab, index);
 
-  // Window size (Windows only)
-  ({double width, double height, bool maximized})? getWindowSize() {
-    final parts = _prefs.getStringList(_keyWindow);
-    if (parts == null || parts.length != 3) return null;
-    final width = double.tryParse(parts[0]);
-    final height = double.tryParse(parts[1]);
-    if (width == null || height == null || width < 420 || height < 560) return null;
-    return (width: width, height: height, maximized: parts[2] == 'true');
+  // The app version the user put off updating to, and when
+  bool isUpdatePutOff(String version) {
+    final saved = _prefs.getStringList(_keyUpdatePutOff);
+    if (saved == null || saved.length != 2 || saved[0] != version) return false;
+    final when = DateTime.fromMillisecondsSinceEpoch(int.tryParse(saved[1]) ?? 0);
+    return DateTime.now().difference(when) < const Duration(days: 1);
   }
 
-  Future<void> setWindowSize(double width, double height, {required bool maximized}) =>
-      _prefs.setStringList(_keyWindow, ['$width', '$height', '$maximized']);
+  Future<void> putOffUpdate(String version) => _prefs.setStringList(
+        _keyUpdatePutOff,
+        [version, '${DateTime.now().millisecondsSinceEpoch}'],
+      );
 
   // Watchlist
   List<MediaItem> getWatchlist() {

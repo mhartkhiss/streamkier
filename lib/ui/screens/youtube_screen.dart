@@ -24,6 +24,7 @@ class YouTubeScreenState extends State<YouTubeScreen> {
       isDesktopPlatform ? 'https://www.youtube.com' : 'https://m.youtube.com';
 
   InAppWebViewController? _controller;
+  VoidCallback? _stopFollowingFullscreen;
   bool _hasActivated = false;
   late String _initialUrl;
 
@@ -60,6 +61,12 @@ class YouTubeScreenState extends State<YouTubeScreen> {
         });
       ''');
     }
+  }
+
+  @override
+  void dispose() {
+    _stopFollowingFullscreen?.call();
+    super.dispose();
   }
 
   /// Goes back one page. Returns false if there is nothing to go back to.
@@ -112,7 +119,8 @@ class YouTubeScreenState extends State<YouTubeScreen> {
           onWebViewCreated: (controller) {
             _controller = controller;
             AdBlockerService.applyDesktopAdBlock(controller);
-            AppWebView.handleFullscreen(controller);
+            _stopFollowingFullscreen?.call();
+            _stopFollowingFullscreen = AppWebView.handleFullscreen(controller);
           },
           onEnterFullscreen: (_) {
             if (isDesktopPlatform) return;

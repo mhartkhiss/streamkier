@@ -4,8 +4,10 @@ import '../../models/streaming_source.dart';
 import '../../providers/media_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../../services/tmdb_service.dart';
+import '../../services/update_service.dart';
 import '../app_navigation.dart';
 import '../theme.dart';
+import '../widgets/update_dialog.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -16,12 +18,40 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   late TextEditingController _apiKeyController;
+  String? _version;
+  String _updateStatus = 'See if there is a newer version';
+  bool _isCheckingForUpdate = false;
 
   @override
   void initState() {
     super.initState();
     final settings = context.read<SettingsProvider>();
     _apiKeyController = TextEditingController(text: settings.apiKey);
+    context.read<UpdateService>().currentVersion().then((version) {
+      if (mounted) setState(() => _version = version);
+    });
+  }
+
+  Future<void> _checkForUpdate() async {
+    final service = context.read<UpdateService>();
+    setState(() {
+      _isCheckingForUpdate = true;
+      _updateStatus = 'Checking…';
+    });
+    AppUpdate? update;
+    String status;
+    try {
+      update = await service.check();
+      status = update == null ? 'You have the latest version' : '${update.version} is available';
+    } catch (_) {
+      status = "Couldn't check. Are you online?";
+    }
+    if (!mounted) return;
+    setState(() {
+      _isCheckingForUpdate = false;
+      _updateStatus = status;
+    });
+    if (update != null) await showUpdateDialog(context, service: service, update: update);
   }
 
   @override
@@ -202,7 +232,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               child: Padding(
                 padding: EdgeInsets.all(16),
                 child: Text(
-                  'Ctrl + F   Search\nCtrl + 1 to 5   Switch tabs\nF5   Refresh Home',
+                  'Ctrl + F   Search\nCtrl + 1 to 5   Switch tabs\nF5   Refresh Home\nF11   Full screen',
                   style: TextStyle(fontSize: 13, height: 1.8, color: Colors.white70),
                 ),
               ),
@@ -224,12 +254,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
           Card(
             child: Column(
               children: [
-                const ListTile(
-                  leading: Icon(Icons.info_outline, color: AppTheme.primary),
-                  title: Text('streamkier'),
-                  subtitle: Text('For Windows and Android • v1.0.0'),
+                ListTile(
+                  leading: const Icon(Icons.info_outline, color: AppTheme.primary),
+                  title: const Text('streamkier'),
+                  subtitle: Text(
+                    'For Windows and Android${_version == null ? '' : ' • v$_version'}',
+                  ),
                 ),
                 const Divider(height: 1, color: Colors.white10),
+                if (UpdateService.isSupported) ...[
+                  ListTile(
+                    leading: const Icon(Icons.system_update, color: AppTheme.primary),
+                    title: const Text('Check for updates'),
+                    subtitle: Text(_updateStatus),
+                    enabled: !_isCheckingForUpdate,
+                    onTap: _checkForUpdate,
+                  ),
+                  const Divider(height: 1, color: Colors.white10),
+                ],
                 const ListTile(
                   leading: Icon(Icons.code, color: AppTheme.secondary),
                   title: Text('Open Source Software'),

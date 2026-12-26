@@ -15,6 +15,7 @@ import 'package:streambert_flutter/services/drama_service.dart';
 import 'package:streambert_flutter/services/search_merger.dart';
 import 'package:streambert_flutter/services/storage_service.dart';
 import 'package:streambert_flutter/services/tmdb_service.dart';
+import 'package:streambert_flutter/services/update_service.dart';
 
 class _Offline extends HttpOverrides {
   @override
@@ -202,6 +203,7 @@ void main() {
           Provider(create: (_) => TmdbService(apiKey: '')),
           Provider(create: (_) => AnilistService()),
           Provider(create: (_) => DramaService()),
+          Provider(create: (_) => UpdateService(storageService)),
           ChangeNotifierProvider(
             create: (ctx) => MediaProvider(
               tmdbService: ctx.read<TmdbService>(),

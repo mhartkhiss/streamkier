@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:provider/provider.dart';
-import 'package:window_manager/window_manager.dart';
 import '../../models/episode.dart';
 import '../../models/media_item.dart';
 import '../../models/streaming_source.dart';
@@ -14,6 +13,7 @@ import '../../providers/settings_provider.dart';
 import '../../services/ad_blocker_service.dart';
 import '../../services/anilist_service.dart';
 import '../../services/app_web_view.dart';
+import '../../services/app_window.dart';
 import '../../services/drama_service.dart';
 import '../../services/player_script.dart';
 import '../app_navigation.dart';
@@ -45,7 +45,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Timer? _hideControlsTimer;
   Timer? _stuckTimer;
   PointerDownEvent? _tapDown;
-  bool _isFullscreen = false;
+  VoidCallback? _stopFollowingFullscreen;
   final Set<String> _failedSources = {};
 
   int get _season => widget.episode?.seasonNumber ?? 1;
@@ -127,11 +127,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
     return null;
   }
 
-  Future<void> _toggleFullscreen() async {
+  void _toggleFullscreen() {
     _keepControls();
-    _isFullscreen = !await windowManager.isFullScreen();
-    await windowManager.setFullScreen(_isFullscreen);
-    if (mounted) setState(() {});
+    AppWindow.toggleFullScreen();
   }
 
   @override
@@ -219,14 +217,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (!isDesktopPlatform) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
       SystemChrome.setPreferredOrientations(const []);
-    } else {
-      windowManager
-          .isFullScreen()
-          .then((full) {
-            if (full) windowManager.setFullScreen(false);
-          })
-          .catchError((_) {});
     }
+    _stopFollowingFullscreen?.call();
+    // Later, because widgets that listen for this can't rebuild during dispose.
+    Future.microtask(() => AppWindow.setFullScreen(false));
     super.dispose();
   }
 
@@ -378,7 +372,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
           handlerName: PlayerScript.handlerName,
           callback: _onPlayerMessage,
         );
-        AppWebView.handleFullscreen(controller);
+        _stopFollowingFullscreen?.call();
+        _stopFollowingFullscreen = AppWebView.handleFullscreen(controller);
         AdBlockerService.applyDesktopAdBlock(controller);
       },
       onEnterFullscreen: (_) {
@@ -703,16 +698,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                 .toList();
                           },
                         ),
-                        if (isDesktopPlatform)
-                          IconButton(
-                            icon: Icon(
-                              _isFullscreen
-                                  ? Icons.fullscreen_exit_rounded
-                                  : Icons.fullscreen_rounded,
-                              color: Colors.white,
+                        if (AppWindow.isSupported)
+                          ValueListenableBuilder(
+                            valueListenable: AppWindow.fullScreen,
+                            builder: (_, isFullScreen, _) => IconButton(
+                              icon: Icon(
+                                isFullScreen
+                                    ? Icons.fullscreen_exit_rounded
+                                    : Icons.fullscreen_rounded,
+                                color: Colors.white,
+                              ),
+                              tooltip: isFullScreen ? 'Exit Full Screen (Esc)' : 'Full Screen (F11)',
+                              onPressed: _toggleFullscreen,
                             ),
-                            tooltip: _isFullscreen ? 'Exit Full Screen' : 'Full Screen',
-                            onPressed: _toggleFullscreen,
                           ),
                         IconButton(
                           icon: const Icon(Icons.visibility_off, color: Colors.white70),
